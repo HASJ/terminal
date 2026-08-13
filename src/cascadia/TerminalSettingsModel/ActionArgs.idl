@@ -211,6 +211,12 @@ namespace Microsoft.Terminal.Settings.Model
         Windows.Foundation.IReference<Microsoft.Terminal.Control.CopyFormat> CopyFormatting { get; };
     };
 
+    [default_interface] runtimeclass PasteTextArgs : IActionArgs, IActionArgsDescriptorAccess
+    {
+        PasteTextArgs();
+        Boolean SingleLine { get; };
+    };
+
     [default_interface] runtimeclass NewTabArgs : IActionArgs, IActionArgsDescriptorAccess
     {
         NewTabArgs(INewContentArgs contentArgs);

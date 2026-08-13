@@ -123,6 +123,7 @@
     ON_ALL_ACTIONS_WITH_ARGS(CloseTabsAfter)       \
     ON_ALL_ACTIONS_WITH_ARGS(CloseTab)             \
     ON_ALL_ACTIONS_WITH_ARGS(CopyText)             \
+    ON_ALL_ACTIONS_WITH_ARGS(PasteText)            \
     ON_ALL_ACTIONS_WITH_ARGS(ExecuteCommandline)   \
     ON_ALL_ACTIONS_WITH_ARGS(FindMatch)            \
     ON_ALL_ACTIONS_WITH_ARGS(SearchForText)        \

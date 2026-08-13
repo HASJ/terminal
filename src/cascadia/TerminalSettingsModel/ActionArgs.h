@@ -9,6 +9,7 @@
 #include "BaseContentArgs.g.h"
 #include "NewTerminalArgs.g.h"
 #include "CopyTextArgs.g.h"
+#include "PasteTextArgs.g.h"
 #include "NewTabArgs.g.h"
 #include "SwitchToTabArgs.g.h"
 #include "ResizePaneArgs.g.h"
@@ -111,6 +112,10 @@ protected:                                                                  \
     X(bool, SingleLine, "singleLine", false, ArgTypeHint::None, false)                     \
     X(bool, WithControlSequences, "withControlSequences", false, ArgTypeHint::None, false) \
     X(Windows::Foundation::IReference<Control::CopyFormat>, CopyFormatting, "copyFormatting", false, ArgTypeHint::None, nullptr)
+
+////////////////////////////////////////////////////////////////////////////////
+#define PASTE_TEXT_ARGS(X) \
+    X(bool, SingleLine, "singleLine", false, ArgTypeHint::None, false)
 
 ////////////////////////////////////////////////////////////////////////////////
 #define MOVE_PANE_ARGS(X)                                       \
@@ -885,6 +890,8 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
 
     ACTION_ARGS_STRUCT(CopyTextArgs, COPY_TEXT_ARGS);
 
+    ACTION_ARGS_STRUCT(PasteTextArgs, PASTE_TEXT_ARGS);
+
     ACTION_ARGS_STRUCT(MovePaneArgs, MOVE_PANE_ARGS);
 
     ACTION_ARGS_STRUCT(SwitchToTabArgs, SWITCH_TO_TAB_ARGS);
@@ -1051,6 +1058,7 @@ namespace winrt::Microsoft::Terminal::Settings::Model::factory_implementation
     BASIC_FACTORY(ActionEventArgs);
     BASIC_FACTORY(BaseContentArgs);
     BASIC_FACTORY(CopyTextArgs);
+    BASIC_FACTORY(PasteTextArgs);
     BASIC_FACTORY(SwitchToTabArgs);
     BASIC_FACTORY(NewTerminalArgs);
     BASIC_FACTORY(NewTabArgs);
