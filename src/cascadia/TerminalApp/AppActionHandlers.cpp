@@ -452,7 +452,12 @@ namespace winrt::TerminalApp::implementation
     void TerminalPage::_HandlePasteText(const IInspectable& /*sender*/,
                                         const ActionEventArgs& args)
     {
-        _PasteText();
+        auto singleLine = false;
+        if (const auto& realArgs = args.ActionArgs().try_as<PasteTextArgs>())
+        {
+            singleLine = realArgs.SingleLine();
+        }
+        _PasteText(singleLine);
         args.Handled(true);
     }
 

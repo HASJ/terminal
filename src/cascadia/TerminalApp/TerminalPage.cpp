@@ -3149,6 +3149,11 @@ namespace winrt::TerminalApp::implementation
             text = winrt::hstring{ Utils::TrimPaste(text) };
         }
 
+        if (eventArgs.SingleLine())
+        {
+            text = winrt::hstring{ Utils::CollapseNewlinesToSpaces(text) };
+        }
+
         // LOAD BEARING: Send an empty bracketed paste even if the clipboard was empty.
         // Bracketed Paste provides an application a way to know whether the
         // user pasted, even if there was no applicable content on it. This
@@ -3627,11 +3632,11 @@ namespace winrt::TerminalApp::implementation
 
     // Method Description:
     // - Paste text from the Windows Clipboard to the focused terminal
-    void TerminalPage::_PasteText()
+    void TerminalPage::_PasteText(bool singleLine)
     {
         if (const auto& control{ _GetActiveControl() })
         {
-            control.PasteTextFromClipboard();
+            control.PasteTextFromClipboard(singleLine);
         }
     }
 
