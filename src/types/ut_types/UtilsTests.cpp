@@ -23,6 +23,7 @@ class UtilsTests
     TEST_METHOD(TestGuidToString);
     TEST_METHOD(TestSplitString);
     TEST_METHOD(TestFilterStringForPaste);
+    TEST_METHOD(TestCollapseNewlinesToSpaces);
     TEST_METHOD(TestStringToUint);
     TEST_METHOD(TestColorFromXTermColor);
 
@@ -199,6 +200,28 @@ void UtilsTests::TestFilterStringForPaste()
     const std::wstring unicodeString = L"你好\r\n\x01世界\x02\r\n123";
     VERIFY_ARE_EQUAL(L"你好\r世界\r123",
                      FilterStringForPaste(unicodeString, FilterOption::CarriageReturnNewline | FilterOption::ControlCodes));
+}
+
+void UtilsTests::TestCollapseNewlinesToSpaces()
+{
+    VERIFY_ARE_EQUAL(L"Hello World", CollapseNewlinesToSpaces(L"Hello World"));
+
+    VERIFY_ARE_EQUAL(L"Hello World", CollapseNewlinesToSpaces(L"Hello\rWorld"));
+    VERIFY_ARE_EQUAL(L"Hello World", CollapseNewlinesToSpaces(L"Hello\nWorld"));
+    VERIFY_ARE_EQUAL(L"Hello World", CollapseNewlinesToSpaces(L"Hello\r\nWorld"));
+
+    VERIFY_ARE_EQUAL(L"Hello World 123", CollapseNewlinesToSpaces(L"Hello\r\nWorld\r\n123"));
+    VERIFY_ARE_EQUAL(L"Hello World 123", CollapseNewlinesToSpaces(L"Hello\nWorld\n123"));
+    VERIFY_ARE_EQUAL(L"Hello World 123", CollapseNewlinesToSpaces(L"Hello\rWorld\r123"));
+
+    // trailing line ending
+    VERIFY_ARE_EQUAL(L"Hello World ", CollapseNewlinesToSpaces(L"Hello\r\nWorld\r\n"));
+
+    // empty string
+    VERIFY_ARE_EQUAL(L"", CollapseNewlinesToSpaces(L""));
+
+    // no line endings at all returns the original content unchanged
+    VERIFY_ARE_EQUAL(L"no newlines here", CollapseNewlinesToSpaces(L"no newlines here"));
 }
 
 void UtilsTests::TestStringToUint()

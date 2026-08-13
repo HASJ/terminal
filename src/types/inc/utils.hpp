@@ -81,6 +81,10 @@ namespace Microsoft::Console::Utils
 
     std::wstring FilterStringForPaste(const std::wstring_view wstr, const FilterOption option);
 
+    // Collapses CR, LF and CRLF line endings into a single space each, for pasting
+    // multi-line clipboard content as a single line.
+    std::wstring CollapseNewlinesToSpaces(const std::wstring_view wstr);
+
     constexpr uint16_t EndianSwap(uint16_t value)
     {
         return (value & 0xFF00) >> 8 |

@@ -703,6 +703,56 @@ std::wstring Utils::FilterStringForPaste(const std::wstring_view wstr, const Fil
 }
 
 // Routine Description:
+// - Collapses line endings (CR, LF, CRLF) in the given string into a single
+//   space each, so multi-line clipboard content can be pasted as one line.
+// Arguments:
+// - wstr - String to process.
+// Return Value:
+// - The result string.
+std::wstring Utils::CollapseNewlinesToSpaces(const std::wstring_view wstr)
+{
+    std::wstring filtered;
+    filtered.reserve(wstr.length());
+
+    std::wstring::size_type pos = 0;
+    std::wstring::size_type begin = 0;
+
+    while (pos < wstr.size())
+    {
+        const auto c = til::at(wstr, pos);
+
+        if (c == L'\r' || c == L'\n')
+        {
+            // copy up to but not including the line ending
+            filtered.append(wstr.cbegin() + begin, wstr.cbegin() + pos);
+            filtered.push_back(L' ');
+            ++pos;
+            if (c == L'\r' && pos < wstr.size() && til::at(wstr, pos) == L'\n')
+            {
+                // skip the LF half of a CRLF pair so it doesn't produce two spaces
+                ++pos;
+            }
+            begin = pos;
+        }
+        else
+        {
+            ++pos;
+        }
+    }
+
+    if (begin == 0)
+    {
+        return std::wstring{ wstr };
+    }
+    else
+    {
+        filtered.append(wstr.cbegin() + begin, wstr.cend());
+        filtered.shrink_to_fit();
+        return filtered;
+    }
+}
+
+// Routine Description:
 // - Shorthand check if a handle value is null or invalid.
 // Arguments:
 // - Handle
