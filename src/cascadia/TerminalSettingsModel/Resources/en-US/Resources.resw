@@ -337,6 +337,10 @@
   <data name="PasteTextCommandKey" xml:space="preserve">
     <value>Paste</value>
   </data>
+  <data name="PasteAsSingleLineCommandName" xml:space="preserve">
+    <value>Paste as single line</value>
+    <comment>Command palette entry: pastes clipboard content with line breaks collapsed into spaces, so multi-line text pastes as a single line instead of running each line as a separate command.</comment>
+  </data>
   <data name="PrevTabCommandKey" xml:space="preserve">
     <value>Previous tab</value>
   </data>
