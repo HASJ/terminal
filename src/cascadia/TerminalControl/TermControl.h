@@ -62,7 +62,7 @@ namespace winrt::Microsoft::Terminal::Control::implementation
         hstring GetStartingTitle() const;
 
         bool CopySelectionToClipboard(bool dismissSelection, bool singleLine, bool withControlSequences, const CopyFormat formats);
-        void PasteTextFromClipboard();
+        void PasteTextFromClipboard(bool singleLine);
         void SelectAll();
         bool ToggleBlockSelection();
         void ToggleMarkMode();

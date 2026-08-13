@@ -240,13 +240,14 @@ namespace winrt::Microsoft::Terminal::Control::implementation
 
     // Method Description:
     // - Initiate a paste operation.
-    void ControlInteractivity::RequestPasteTextFromClipboard()
+    void ControlInteractivity::RequestPasteTextFromClipboard(bool singleLine)
     {
         auto args = winrt::make<PasteFromClipboardEventArgs>(
             [core = _core](const winrt::hstring& wstr) {
                 core->PasteText(wstr);
             },
-            _core->BracketedPasteEnabled());
+            _core->BracketedPasteEnabled(),
+            singleLine);
 
         // send paste event up to TermApp
         PasteFromClipboard.raise(*this, std::move(args));
@@ -360,7 +361,7 @@ namespace winrt::Microsoft::Terminal::Control::implementation
                 {
                     // CopyOnSelect: right-click always pastes.
                     // Otherwise: no selection → paste.
-                    RequestPasteTextFromClipboard();
+                    RequestPasteTextFromClipboard(false);
                 }
             }
         }

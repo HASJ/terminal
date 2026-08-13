@@ -100,7 +100,7 @@ namespace Microsoft.Terminal.Control
         event Windows.Foundation.TypedEventHandler<Object, Object> RestartTerminalRequested;
 
         Boolean CopySelectionToClipboard(Boolean dismissSelection, Boolean singleLine, Boolean withControlSequences, CopyFormat formats);
-        void PasteTextFromClipboard();
+        void PasteTextFromClipboard(Boolean singleLine);
         void SelectAll();
         Boolean ToggleBlockSelection();
         void ToggleMarkMode();

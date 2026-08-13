@@ -2590,9 +2590,9 @@ namespace winrt::Microsoft::Terminal::Control::implementation
 
     // Method Description:
     // - Initiate a paste operation.
-    void TermControl::PasteTextFromClipboard()
+    void TermControl::PasteTextFromClipboard(bool singleLine)
     {
-        _interactivity.RequestPasteTextFromClipboard();
+        _interactivity.RequestPasteTextFromClipboard(singleLine);
     }
 
     void TermControl::SelectAll()
@@ -4104,7 +4104,7 @@ namespace winrt::Microsoft::Terminal::Control::implementation
     void TermControl::_PasteCommandHandler(const IInspectable& /*sender*/,
                                            const IInspectable& /*args*/)
     {
-        _interactivity.RequestPasteTextFromClipboard();
+        _interactivity.RequestPasteTextFromClipboard(false);
         ContextMenu().Hide();
         SelectionContextMenu().Hide();
     }

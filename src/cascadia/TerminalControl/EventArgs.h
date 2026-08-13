@@ -87,9 +87,10 @@ namespace winrt::Microsoft::Terminal::Control::implementation
     struct PasteFromClipboardEventArgs : public PasteFromClipboardEventArgsT<PasteFromClipboardEventArgs>
     {
     public:
-        PasteFromClipboardEventArgs(std::function<void(const hstring&)> clipboardDataHandler, bool bracketedPasteEnabled) :
+        PasteFromClipboardEventArgs(std::function<void(const hstring&)> clipboardDataHandler, bool bracketedPasteEnabled, bool singleLine) :
             m_clipboardDataHandler(clipboardDataHandler),
-            _BracketedPasteEnabled{ bracketedPasteEnabled } {}
+            _BracketedPasteEnabled{ bracketedPasteEnabled },
+            _SingleLine{ singleLine } {}
 
         void HandleClipboardData(hstring value)
         {
@@ -97,6 +98,7 @@ namespace winrt::Microsoft::Terminal::Control::implementation
         };
 
         WINRT_PROPERTY(bool, BracketedPasteEnabled, false);
+        WINRT_PROPERTY(bool, SingleLine, false);
 
     private:
         std::function<void(const hstring&)> m_clipboardDataHandler;

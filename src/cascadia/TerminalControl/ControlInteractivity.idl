@@ -33,7 +33,7 @@ namespace Microsoft.Terminal.Control
         InteractivityAutomationPeer OnCreateAutomationPeer();
 
         Boolean CopySelectionToClipboard(Boolean singleLine, Boolean withControlSequences, CopyFormat formats);
-        void RequestPasteTextFromClipboard();
+        void RequestPasteTextFromClipboard(Boolean singleLine);
         void SetEndSelectionPoint(Microsoft.Terminal.Core.Point point);
 
         void PointerPressed(UInt32 pointerId,

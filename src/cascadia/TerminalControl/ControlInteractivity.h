@@ -85,7 +85,7 @@ namespace winrt::Microsoft::Terminal::Control::implementation
         bool CopySelectionToClipboard(bool singleLine,
                                       bool withControlSequences,
                                       const CopyFormat formats);
-        void RequestPasteTextFromClipboard();
+        void RequestPasteTextFromClipboard(bool singleLine);
         void SetEndSelectionPoint(const Core::Point pixelPosition);
 
         uint64_t Id();
