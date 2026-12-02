@@ -357,7 +357,7 @@ void Pane::_UpdateSplitter()
         {
             children.RemoveAt(index);
         }
-        _splitterDragPointerId.reset();
+        _ForgetSplitterDrag();
         _SetSplitterCursor(false);
         return;
     }
@@ -474,10 +474,106 @@ void Pane::_SplitterPointerPressedHandler(const winrt::Windows::Foundation::IIns
 
     if (_splitter.CapturePointer(e.Pointer()))
     {
-        _splitterDragPointerId = e.Pointer().PointerId();
+        _BeginSplitterDrag(e.Pointer().PointerId(), e.GetCurrentPoint(_splitter).Position());
         _SetSplitterCursor(true);
         e.Handled(true);
     }
+}
+
+// Method Description:
+// - Remembers that the given pointer is dragging the splitter and where the
+//   split was when that started, and starts listening for Esc, which cancels
+//   the drag. The pointer has to be captured by the splitter already.
+// - The splitter can't have the keyboard focus, and the focus can be anywhere in
+//   the window, so this listens for PreviewKeyDown on the content of our
+//   XamlRoot. It tunnels down from there to the focused element, so it comes
+//   before the TermControl, which also handles PreviewKeyDown, and the Esc
+//   doesn't get to the terminal app. The listener only exists during the drag.
+// Arguments:
+// - pointerId: the pointer that is dragging
+// - pointerPosition: where the pointer is, relative to the splitter
+void Pane::_BeginSplitterDrag(const uint32_t pointerId, const winrt::Windows::Foundation::Point& pointerPosition)
+{
+    _splitterDragPointerId = pointerId;
+    _splitterDragStartPosition = _desiredSplitPosition;
+    _splitterDragPointerPosition = pointerPosition;
+
+    if (const auto xamlRoot{ _splitter.XamlRoot() })
+    {
+        if (const auto content{ xamlRoot.Content() })
+        {
+            _splitterKeyDownRevoker = content.PreviewKeyDown(winrt::auto_revoke, { this, &Pane::_SplitterKeyDownHandler });
+        }
+    }
+}
+
+// Method Description:
+// - Ends the drag of the splitter and keeps the split where it is: releases the
+//   capture of the pointer, stops listening for Esc and puts the cursor back if
+//   the pointer isn't over the splitter anymore.
+// Arguments:
+// - pointerPosition: where the pointer is, relative to the splitter
+void Pane::_EndSplitterDrag(const winrt::Windows::Foundation::Point& pointerPosition)
+{
+    // Reset first, because releasing the capture raises PointerCaptureLost,
+    // which ends up in _SplitterPointerEndedHandler. That doesn't find a drag
+    // anymore, so nothing is ended twice.
+    _ForgetSplitterDrag();
+    _splitter.ReleasePointerCaptures();
+
+    // The pointer can be somewhere else than over the splitter when the drag
+    // ends. Then the exit was skipped while we were dragging.
+    if (pointerPosition.X < 0 || pointerPosition.Y < 0 || pointerPosition.X >= _splitter.ActualWidth() || pointerPosition.Y >= _splitter.ActualHeight())
+    {
+        _SetSplitterCursor(false);
+    }
+}
+
+// Method Description:
+// - Ends the drag of the splitter that is in progress and puts the split back
+//   to where it was when the drag began.
+// Return Value:
+// - false if no drag is in progress, else true.
+bool Pane::_CancelSplitterDrag()
+{
+    if (!_splitterDragPointerId)
+    {
+        return false;
+    }
+
+    const auto startPosition = _splitterDragStartPosition;
+    _EndSplitterDrag(_splitterDragPointerPosition);
+
+    if (!_IsLeaf())
+    {
+        _desiredSplitPosition = startPosition;
+        _CreateRowColDefinitions();
+    }
+    return true;
+}
+
+// Method Description:
+// - Forgets about the drag of the splitter, without touching the capture, the
+//   cursor or the split. Used when the splitter is going away or when the drag
+//   is ended by the caller.
+void Pane::_ForgetSplitterDrag() noexcept
+{
+    _splitterDragPointerId.reset();
+    _splitterKeyDownRevoker.revoke();
+}
+
+// Method Description:
+// - Cancels the drag of the splitter when Esc is pressed. Only exists while a
+//   drag is in progress, so Esc is left alone otherwise.
+void Pane::_SplitterKeyDownHandler(const winrt::Windows::Foundation::IInspectable& /*sender*/, const winrt::Windows::UI::Xaml::Input::KeyRoutedEventArgs& e)
+{
+    if (e.OriginalKey() != winrt::Windows::System::VirtualKey::Escape || !_splitterDragPointerId)
+    {
+        return;
+    }
+
+    e.Handled(true);
+    _CancelSplitterDrag();
 }
 
 void Pane::_SplitterPointerMovedHandler(const winrt::Windows::Foundation::IInspectable& /*sender*/, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e)
@@ -486,6 +582,8 @@ void Pane::_SplitterPointerMovedHandler(const winrt::Windows::Foundation::IInspe
     {
         return;
     }
+
+    _splitterDragPointerPosition = e.GetCurrentPoint(_splitter).Position();
 
     const auto position = e.GetCurrentPoint(_root).Position();
     if (_splitState == SplitState::Vertical)
@@ -509,18 +607,7 @@ void Pane::_SplitterPointerEndedHandler(const winrt::Windows::Foundation::IInspe
         return;
     }
 
-    // Reset first, because releasing the capture raises PointerCaptureLost,
-    // which ends up here again.
-    _splitterDragPointerId.reset();
-    _splitter.ReleasePointerCaptures();
-
-    // The pointer can be somewhere else than over the splitter when the drag
-    // ends. Then the exit was skipped while we were dragging.
-    const auto position = e.GetCurrentPoint(_splitter).Position();
-    if (position.X < 0 || position.Y < 0 || position.X >= _splitter.ActualWidth() || position.Y >= _splitter.ActualHeight())
-    {
-        _SetSplitterCursor(false);
-    }
+    _EndSplitterDrag(e.GetCurrentPoint(_splitter).Position());
 }
 
 // Method Description:
@@ -528,7 +615,7 @@ void Pane::_SplitterPointerEndedHandler(const winrt::Windows::Foundation::IInspe
 //   anymore. Don't leave the resize cursor behind.
 void Pane::_SplitterUnloadedHandler(const winrt::Windows::Foundation::IInspectable& /*sender*/, const winrt::Windows::UI::Xaml::RoutedEventArgs& /*e*/)
 {
-    _splitterDragPointerId.reset();
+    _ForgetSplitterDrag();
     _SetSplitterCursor(false);
 }
 
@@ -2084,7 +2171,7 @@ void Pane::_CloseChildRoutine(const bool closeFirst)
     if (_splitter)
     {
         _splitter.Visibility(winrt::Windows::UI::Xaml::Visibility::Collapsed);
-        _splitterDragPointerId.reset();
+        _ForgetSplitterDrag();
         _SetSplitterCursor(false);
     }
 

@@ -290,8 +290,15 @@ private:
     winrt::Windows::UI::Xaml::UIElement::PointerCaptureLost_revoker _splitterPointerCaptureLostRevoker;
     winrt::Windows::UI::Xaml::UIElement::Tapped_revoker _splitterTappedRevoker;
     winrt::Windows::UI::Xaml::FrameworkElement::Unloaded_revoker _splitterUnloadedRevoker;
+    // Listens for Esc on the content of our XamlRoot while a drag of the
+    // splitter is in progress, and only then. See _BeginSplitterDrag.
+    winrt::Windows::UI::Xaml::UIElement::PreviewKeyDown_revoker _splitterKeyDownRevoker;
     // The pointer that is dragging the splitter, if any.
     std::optional<uint32_t> _splitterDragPointerId;
+    // Where the split was when the drag began, to go back to when it's cancelled.
+    float _splitterDragStartPosition{ 0.0f };
+    // Where the dragging pointer was last seen, relative to the splitter.
+    winrt::Windows::Foundation::Point _splitterDragPointerPosition{};
     // Whether the window's cursor is currently replaced with a resize cursor,
     // and the cursor to put back when it no longer is.
     bool _splitterCursorOverridden{ false };
@@ -342,6 +349,11 @@ private:
     void _UpdateSplitter();
     bool _ResizeFromSplitterDrag(const float positionInRoot, const float totalSize);
     void _SetSplitterCursor(const bool resize);
+    void _BeginSplitterDrag(const uint32_t pointerId, const winrt::Windows::Foundation::Point& pointerPosition);
+    void _EndSplitterDrag(const winrt::Windows::Foundation::Point& pointerPosition);
+    bool _CancelSplitterDrag();
+    void _ForgetSplitterDrag() noexcept;
+    void _SplitterKeyDownHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::KeyRoutedEventArgs& e);
     void _SplitterPointerEnteredHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e);
     void _SplitterPointerExitedHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e);
     void _SplitterPointerPressedHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e);

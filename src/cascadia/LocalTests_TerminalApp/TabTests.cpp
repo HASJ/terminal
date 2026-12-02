@@ -92,6 +92,7 @@ namespace TerminalAppLocalTests
         TEST_METHOD(SplitterDragResizesSplit);
         TEST_METHOD(SplitterDragClampsToMinimumSize);
         TEST_METHOD(SplitterDragOnlyResizesOwningSplit);
+        TEST_METHOD(SplitterDragCancelRestoresSplit);
         TEST_METHOD(SplitterFollowsPaneTreeChanges);
 
         TEST_METHOD(MergeTabIntoActivePane);
@@ -1406,6 +1407,57 @@ namespace TerminalAppLocalTests
             VERIFY_IS_TRUE(SplitRatioIs(splits[0].SplitSize(), 0.3f));
             VERIFY_IS_TRUE(SplitRatioIs(splits[1].SplitSize(), 0.5f));
             VERIFY_IS_TRUE(SplitRatioIs(splits[2].SplitSize(), 0.1f));
+        });
+    }
+
+    void TabTests::SplitterDragCancelRestoresSplit()
+    {
+        auto page = _commonSetup();
+        VERIFY_IS_NOT_NULL(page);
+
+        Log::Comment(L"Create nested splits with non-default ratios");
+        _createNestedSplitTree(page);
+
+        TestOnUIThread([&page]() {
+            auto tab = page->_GetTabImpl(page->_tabs.GetAt(0));
+            const auto& root{ tab->_rootPane };
+            const auto& topRow{ root->_firstChild };
+
+            Log::Comment(L"Without a drag in progress, there's nothing to cancel");
+            VERIFY_IS_FALSE(root->_CancelSplitterDrag());
+            VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, 0.4f));
+
+            Log::Comment(L"Drag the horizontal splitter away from where it was, then cancel");
+            root->_BeginSplitterDrag(1, {});
+            VERIFY_IS_TRUE(root->_splitterDragPointerId.has_value());
+            VERIFY_IS_TRUE(root->_ResizeFromSplitterDrag(800.f, 1000.f));
+            VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, 0.8f));
+            VERIFY_IS_TRUE(root->_CancelSplitterDrag());
+
+            Log::Comment(L"The split is back where it was when the drag began, and the drag is over");
+            VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, 0.4f));
+            VERIFY_IS_FALSE(root->_splitterDragPointerId.has_value());
+            VERIFY_ARE_EQUAL(2u, root->_root.RowDefinitions().Size());
+            VERIFY_IS_TRUE(std::abs(root->_root.RowDefinitions().GetAt(0).Height().Value - 40.0) < 0.1);
+            VERIFY_IS_TRUE(std::abs(root->_root.RowDefinitions().GetAt(1).Height().Value - 60.0) < 0.1);
+
+            Log::Comment(L"A second cancel does nothing");
+            VERIFY_IS_FALSE(root->_CancelSplitterDrag());
+            VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, 0.4f));
+
+            Log::Comment(L"The next drag can be started and cancelled again");
+            root->_BeginSplitterDrag(1, {});
+            VERIFY_IS_TRUE(root->_ResizeFromSplitterDrag(250.f, 1000.f));
+            VERIFY_IS_TRUE(root->_CancelSplitterDrag());
+            VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, 0.4f));
+
+            Log::Comment(L"Cancelling a drag only touches the split that was dragged");
+            root->_BeginSplitterDrag(1, {});
+            VERIFY_IS_TRUE(root->_ResizeFromSplitterDrag(300.f, 1000.f));
+            VERIFY_IS_TRUE(topRow->_ResizeFromSplitterDrag(900.f, 1000.f));
+            VERIFY_IS_TRUE(root->_CancelSplitterDrag());
+            VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, 0.4f));
+            VERIFY_IS_TRUE(SplitRatioIs(topRow->_desiredSplitPosition, 0.9f));
         });
     }
 
