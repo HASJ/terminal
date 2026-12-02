@@ -952,6 +952,22 @@
     <value>Active pane moved to new tab</value>
     <comment>This text is read out by screen readers upon a successful pane movement to a new tab within the existing window.</comment>
   </data>
+  <data name="TerminalPage_PaneMovedAnnouncement_TabEdgeLeft" xml:space="preserve">
+    <value>Active pane moved to the left edge of the tab</value>
+    <comment>This text is read out by screen readers upon a successful pane movement to the left edge of the tab it is in.</comment>
+  </data>
+  <data name="TerminalPage_PaneMovedAnnouncement_TabEdgeRight" xml:space="preserve">
+    <value>Active pane moved to the right edge of the tab</value>
+    <comment>This text is read out by screen readers upon a successful pane movement to the right edge of the tab it is in.</comment>
+  </data>
+  <data name="TerminalPage_PaneMovedAnnouncement_TabEdgeTop" xml:space="preserve">
+    <value>Active pane moved to the top edge of the tab</value>
+    <comment>This text is read out by screen readers upon a successful pane movement to the top edge of the tab it is in.</comment>
+  </data>
+  <data name="TerminalPage_PaneMovedAnnouncement_TabEdgeBottom" xml:space="preserve">
+    <value>Active pane moved to the bottom edge of the tab</value>
+    <comment>This text is read out by screen readers upon a successful pane movement to the bottom edge of the tab it is in.</comment>
+  </data>
   <data name="TerminalPage_TabMergedAnnouncement" xml:space="preserve">
     <value>"{0}" tab merged into "{1}" tab</value>
     <comment>{Locked="{0}"}{Locked="{1}"}This text is read out by screen readers upon a successful tab merge. {0} is the name of the tab that was merged. {1} is the name of the tab it was merged into.</comment>

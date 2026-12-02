@@ -2737,6 +2737,10 @@ namespace winrt::TerminalApp::implementation
             return _MergeTab(source, target, where);
         }
 
+        // The title of a tab is the one of its active pane, which is the moved
+        // pane once it's attached, so get it now to name the target tab.
+        const auto targetTitle{ target->Title() };
+
         _ExitZoom(source);
         auto detached{ source->DetachPane(pane) };
         if (!detached)
@@ -2749,7 +2753,7 @@ namespace winrt::TerminalApp::implementation
         {
             autoPeer.RaiseNotificationEvent(Automation::Peers::AutomationNotificationKind::ActionCompleted,
                                             Automation::Peers::AutomationNotificationProcessing::ImportantMostRecent,
-                                            RS_fmt(L"TerminalPage_PaneMovedAnnouncement_ExistingTab", target->Title()),
+                                            RS_fmt(L"TerminalPage_PaneMovedAnnouncement_ExistingTab", targetTitle),
                                             L"TerminalPageMovePaneToExistingTab" /* unique name for this notification category */);
         }
         return true;
@@ -2778,6 +2782,36 @@ namespace winrt::TerminalApp::implementation
             return false;
         }
         _AttachPaneTree(tab, std::move(detached), PaneAttachTarget{ direction, true });
+
+        if (auto autoPeer = Automation::Peers::FrameworkElementAutomationPeer::FromElement(*this))
+        {
+            winrt::hstring announcement;
+            switch (direction)
+            {
+            case SplitDirection::Left:
+                announcement = RS_(L"TerminalPage_PaneMovedAnnouncement_TabEdgeLeft");
+                break;
+            case SplitDirection::Right:
+                announcement = RS_(L"TerminalPage_PaneMovedAnnouncement_TabEdgeRight");
+                break;
+            case SplitDirection::Up:
+                announcement = RS_(L"TerminalPage_PaneMovedAnnouncement_TabEdgeTop");
+                break;
+            case SplitDirection::Down:
+                announcement = RS_(L"TerminalPage_PaneMovedAnnouncement_TabEdgeBottom");
+                break;
+            default:
+                break;
+            }
+
+            if (!announcement.empty())
+            {
+                autoPeer.RaiseNotificationEvent(Automation::Peers::AutomationNotificationKind::ActionCompleted,
+                                                Automation::Peers::AutomationNotificationProcessing::ImportantMostRecent,
+                                                announcement,
+                                                L"TerminalPageMovePaneToTabEdge" /* unique name for this notification category */);
+            }
+        }
         return true;
     }
 
