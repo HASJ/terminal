@@ -599,6 +599,7 @@
         { "command": { "action": "movePane", "index": 6 }, "id": "Terminal.MovePaneToTab6" },
         { "command": { "action": "movePane", "index": 7 }, "id": "Terminal.MovePaneToTab7" },
         { "command": { "action": "movePane", "index": 8 }, "id": "Terminal.MovePaneToTab8" },
+        { "command": { "action": "movePane", "index": 4294967295 }, "id": "Terminal.MovePaneToNewTab" },
         { "command": { "action": "movePane", "window": "new" }, "id": "Terminal.MovePaneToNewWindow" },
         { "command": "restartConnection", "id": "Terminal.RestartConnection" },
         { "command": { "action": "splitPane", "type": "snippets" }, "id": "Terminal.OpenSnippetsPane", "name": { "key": "SnippetsPaneCommandName" } },

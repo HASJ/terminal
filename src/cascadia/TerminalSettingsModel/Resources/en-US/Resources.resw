@@ -435,6 +435,9 @@
   <data name="MovePaneToNewWindowCommandKey" xml:space="preserve">
     <value>Move pane to new window</value>
   </data>
+  <data name="MovePaneToNewTabCommandKey" xml:space="preserve">
+    <value>Move pane to new tab</value>
+  </data>
   <data name="SplitPaneCommandKey" xml:space="preserve">
     <value>Split pane</value>
   </data>

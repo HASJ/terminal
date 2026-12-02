@@ -312,6 +312,12 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
                 fmt::format(FMT_COMPILE(L"{}, window:{}, tab index:{}"), RS_switchable_(L"MovePaneCommandKey"), Window(), TabIndex())
             };
         }
+        // Any index past the last tab moves the pane to a new tab. The
+        // largest one is the one we use for that.
+        if (TabIndex() == UINT32_MAX)
+        {
+            return RS_switchable_(L"MovePaneToNewTabCommandKey");
+        }
         return winrt::hstring{
             fmt::format(FMT_COMPILE(L"{}, tab index:{}"), RS_switchable_(L"MovePaneCommandKey"), TabIndex())
         };
