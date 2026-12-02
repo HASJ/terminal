@@ -1807,6 +1807,12 @@ namespace TerminalAppLocalTests
         Log::Comment(L"Moving all of the panes of a tab to a new tab does nothing");
         TestOnUIThread([&]() {
             const auto newTab = page->_GetTabImpl(page->_tabs.GetAt(1));
+            // Once the new tab is shown, one of its panes gets the focus.
+            // Go back up to the root, which has all of the panes.
+            if (newTab->_activePane != newTab->_rootPane)
+            {
+                VERIFY_IS_TRUE(page->_MoveFocus(FocusDirection::Parent));
+            }
             VERIFY_IS_TRUE(newTab->_activePane == newTab->_rootPane);
 
             MovePaneArgs args{ UINT32_MAX, L"" };
