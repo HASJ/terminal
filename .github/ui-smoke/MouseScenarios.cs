@@ -782,6 +782,9 @@ namespace UiSmoke
             H.Sleep(1000);
             c.Shot("read-only");
             c.Eq("read-only: B ignores keys", "", s.P.Delta("B", fromB));
+            // Typing into a read-only pane brings up a dialog that says so,
+            // which would swallow the drag.
+            c.Note("after typing into read-only B: " + DismissReadOnlyDialog(s));
             var s0 = s.Snap();
             Input.Drag(HandleOf(Need(s0, "B")), TabAt(s0, 0).Rect.At(0.9, 0.5), new DragPlan { HoverMs = 400 });
             var s1 = s.Snap();
@@ -793,10 +796,23 @@ namespace UiSmoke
             Input.Type("yy");
             H.Sleep(1000);
             c.Eq("read-only: B still ignores keys after the move", "", s.P.Delta("B", fromB));
+            c.Note("after typing into read-only B in tab 2: " + DismissReadOnlyDialog(s));
             ShowTab(s, 0);
             Focus(s, "A");
             c.Eq("read-only: A still takes keys", "xx", TypeInto(s, "A", "xx"));
             ExpectAlive(c, s, pids);
+        }
+
+        // Closes the dialog that typing into a read-only pane brings up, and
+        // says what there was.
+        static string DismissReadOnlyDialog(Session s)
+        {
+            var ok = Uia.Find(s.Pid, "OK", ControlType.Button);
+            if (ok == null) return "no dialog";
+            Uia.Click(ok);
+            var closed = H.WaitUntil(() => Uia.Find(s.Pid, "OK", ControlType.Button) == null, 3000);
+            H.Sleep(300);
+            return closed ? "a dialog with an OK button, closed" : "a dialog with an OK button that did not close";
         }
 
         static void M13Settings(Ctx c)
