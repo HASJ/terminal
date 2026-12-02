@@ -528,15 +528,23 @@ namespace UiSmoke
             pids = Pids(s, "A", "B", "C");
             var cr = s0.Content;
             Snap mid = null;
+            // A long hover (2 s, more than three times the 600 ms of the
+            // spring-load), so that a slow tick can't be the reason.
             var plan = new DragPlan { HoverMs = 600, AtTarget = () => c.Shot("over-right-band") };
-            plan.Via.Add(new Via(TabAt(s0, 1).Rect.Center, 1000, ms => { mid = s.Snap(); c.Shot("spring-loaded"); }));
+            plan.Via.Add(new Via(TabAt(s0, 1).Rect.Center, 2000, ms => { mid = s.Snap(); c.Shot("spring-loaded"); }));
             Input.Drag(HandleOf(Need(s0, "B")), cr.At(0.92, 0.5), plan);
             var switched = mid != null && mid.SelectedIndex == 1 && mid.TermIds == "C";
-            c.Expect("hovering over tab 2 shows it", switched, "tab 2 selected with pane C", mid == null ? "no snapshot" : mid.Describe());
+            c.Expect("hovering over tab 2 shows it", switched, "tab 2 selected with pane C after a 2 s hover over its header", mid == null ? "no snapshot" : mid.Describe());
             var s2 = s.Snap();
+            if (!switched)
+            {
+                c.Blocked("B lands in the right half of tab 2", "a drop onto tab 2's content", "tab 2 was not shown, so the drop went onto tab 1's content; afterwards " + s2.Describe() + ", layout " + Layout(s));
+                ExpectAlive(c, s, pids);
+                return;
+            }
             var pc = s2.T("C");
             var pb = s2.T("B");
-            var area = switched ? mid.Content : cr;
+            var area = mid.Content;
             var tx = Math.Max(16, area.W / 25);
             c.Expect("B lands in the right half of tab 2", s2.SelectedIndex == 1 && pb != null && pc != null && Near(pb.Rect.Right, area.Right, tx) && Near(pb.Rect.W, area.W / 2, area.W / 10) && pc.Rect.Right <= pb.Rect.X + 2,
                      "tab 2 shown: C left, B in the right half of " + area, s2.Describe());
