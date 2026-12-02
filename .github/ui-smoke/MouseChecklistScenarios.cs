@@ -585,9 +585,15 @@ namespace UiSmoke
                     if (from.HasValue)
                     {
                         c.Shot("file-explorer");
-                        // A drag from the shell shows its image in a window of
-                        // its own, of class SysDragImage.
-                        DropOnPane(c, s, s0, from.Value, "file from Explorer", "drop-me.txt", () => "Explorer", () => Native.TopWindows("SysDragImage").Count > 0);
+                        // Over the pane, a drag shows the no-drop cursor or a
+                        // drop cursor of OLE's, not the arrow; the shell may
+                        // also show its image in a window of class SysDragImage
+                        // (it did not on the runner, run 46921308398).
+                        DropOnPane(c, s, s0, from.Value, "file from Explorer", "drop-me.txt", () => "Explorer", () =>
+                        {
+                            var cur = Cur.Name();
+                            return cur == "NO" || cur.StartsWith("0x") || Native.TopWindows("SysDragImage").Count > 0;
+                        });
                         return;
                     }
                     c.Note("file: Explorer shows no drop-me item in its UIA tree: " + string.Join(" | ", ExplorerNames(explorer).Take(20)));
