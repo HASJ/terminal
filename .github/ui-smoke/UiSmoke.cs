@@ -22,6 +22,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Automation;
+using ComTypes = System.Runtime.InteropServices.ComTypes;
 
 namespace UiSmoke
 {
@@ -143,9 +144,104 @@ namespace UiSmoke
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, StringBuilder name, ref int size);
         [DllImport("advapi32.dll", SetLastError = true)] public static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
         [DllImport("advapi32.dll", SetLastError = true)] public static extern bool GetTokenInformation(IntPtr token, int cls, out int value, int length, out int returned);
+        [DllImport("advapi32.dll", SetLastError = true)] public static extern bool GetTokenInformation(IntPtr token, int cls, IntPtr buffer, int length, out int returned);
+        [DllImport("advapi32.dll")] public static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
+        [DllImport("advapi32.dll")] public static extern IntPtr GetSidSubAuthority(IntPtr sid, uint index);
         [DllImport("advapi32.dll", SetLastError = true)] public static extern bool CreateWellKnownSid(int type, IntPtr domain, byte[] sid, ref uint size);
         [DllImport("advapi32.dll", SetLastError = true)] public static extern bool CheckTokenMembership(IntPtr token, byte[] sid, out bool isMember);
+        [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+        [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+        [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
         [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr h);
+
+        public static bool IsTopmost(IntPtr hwnd)
+        {
+            // GWL_EXSTYLE, WS_EX_TOPMOST
+            return (GetWindowLongPtr(hwnd, -20).ToInt64() & 0x8) != 0;
+        }
+
+        // The visible top-level windows of the class.
+        public static List<IntPtr> TopWindows(string cls)
+        {
+            var list = new List<IntPtr>();
+            EnumWindows((hwnd, l) =>
+            {
+                if (IsWindowVisible(hwnd) && ClassOf(hwnd) == cls) list.Add(hwnd);
+                return true;
+            }, IntPtr.Zero);
+            return list;
+        }
+
+        // The top-level window under the point.
+        public static IntPtr RootAt(Pt p)
+        {
+            // GA_ROOT
+            return GetAncestor(WindowFromPoint(new POINT { X = p.X, Y = p.Y }), 2);
+        }
+
+        public sealed class TokenInfo
+        {
+            public bool Ok, Elevated;
+            public int Type, Integrity;
+            public string Text;
+        }
+
+        // The elevation and integrity level of another process.
+        public static TokenInfo TokenOf(int pid)
+        {
+            var t = new TokenInfo();
+            // PROCESS_QUERY_LIMITED_INFORMATION
+            var h = OpenProcess(0x1000, false, pid);
+            if (h == IntPtr.Zero)
+            {
+                t.Text = "OpenProcess failed, error " + Marshal.GetLastWin32Error();
+                return t;
+            }
+            try
+            {
+                IntPtr token;
+                // TOKEN_QUERY
+                if (!OpenProcessToken(h, 0x8, out token))
+                {
+                    t.Text = "OpenProcessToken failed, error " + Marshal.GetLastWin32Error();
+                    return t;
+                }
+                try
+                {
+                    int elevated, len;
+                    GetTokenInformation(token, 18, out t.Type, 4, out len);
+                    GetTokenInformation(token, 20, out elevated, 4, out len);
+                    t.Elevated = elevated != 0;
+                    var buffer = Marshal.AllocHGlobal(256);
+                    try
+                    {
+                        // TokenIntegrityLevel: a TOKEN_MANDATORY_LABEL, whose SID ends in the level.
+                        if (GetTokenInformation(token, 25, buffer, 256, out len))
+                        {
+                            var sid = Marshal.ReadIntPtr(buffer);
+                            var count = Marshal.ReadByte(GetSidSubAuthorityCount(sid));
+                            t.Integrity = Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)(count - 1)));
+                        }
+                    }
+                    finally
+                    {
+                        Marshal.FreeHGlobal(buffer);
+                    }
+                    t.Ok = true;
+                    t.Text = "elevation type " + t.Type + ", elevated " + t.Elevated + ", integrity level 0x" + t.Integrity.ToString("X4");
+                    return t;
+                }
+                finally
+                {
+                    CloseHandle(token);
+                }
+            }
+            finally
+            {
+                CloseHandle(h);
+            }
+        }
 
         public static string ClassOf(IntPtr hwnd)
         {
@@ -811,7 +907,7 @@ namespace UiSmoke
             return list;
         }
 
-        static string Ident(string s)
+        public static string Ident(string s)
         {
             s = (s ?? "").Trim();
             var i = s.LastIndexOf(": ", StringComparison.Ordinal);
@@ -957,6 +1053,223 @@ namespace UiSmoke
         }
     }
 
+    // IUIAutomationNotificationEventHandler. The managed UI Automation client
+    // has no notification events, so they come through the COM client.
+    [ComImport, ComVisible(true), Guid("C7CB2637-E6C2-4D0C-85DE-4948C02175C7"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IUiaNotificationHandler
+    {
+        void HandleNotificationEvent(IntPtr sender, int kind, int processing,
+                                     [MarshalAs(UnmanagedType.BStr)] string displayString,
+                                     [MarshalAs(UnmanagedType.BStr)] string activityId);
+    }
+
+    [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
+    public sealed class UiaNotifyHandler : IUiaNotificationHandler
+    {
+        readonly UiaNotify _owner;
+        readonly string _source;
+        internal UiaNotifyHandler(UiaNotify owner, string source) { _owner = owner; _source = source; }
+
+        public void HandleNotificationEvent(IntPtr sender, int kind, int processing, string displayString, string activityId)
+        {
+            _owner.Got(_source, kind, processing, displayString, activityId);
+        }
+    }
+
+    public sealed class UiaEv
+    {
+        public string Source, Display, Activity;
+        public int Kind, Processing;
+        public long Ms;
+    }
+
+    // The UIA notification events (what Narrator reads out) that a window
+    // raises, caught on the window and on the desktop.
+    public sealed class UiaNotify : IDisposable
+    {
+        [DllImport("ole32.dll")] static extern int CoInitializeEx(IntPtr reserved, int coinit);
+        [DllImport("ole32.dll")] static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, int context, ref Guid iid, out IntPtr ppv);
+        [DllImport("oleaut32.dll", CharSet = CharSet.Unicode, PreserveSig = false)] static extern ComTypes.ITypeLib LoadTypeLibEx(string file, int regKind);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int GetRootFn(IntPtr self, out IntPtr root);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int FromHandleFn(IntPtr self, IntPtr hwnd, out IntPtr element);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int AddFn(IntPtr self, IntPtr element, int scope, IntPtr cacheRequest, IntPtr handler);
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int RemoveAllFn(IntPtr self);
+
+        static readonly Guid ClsidCUIAutomation8 = new Guid("e22ad333-b25f-460c-83d0-0581107395c9");
+        static readonly Guid IidIUIAutomation = new Guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee");
+        static readonly Guid IidIUIAutomation5 = new Guid("25F700C8-D816-4057-A9DC-3CBDEE77E256");
+
+        readonly object _lock = new object();
+        readonly List<UiaEv> _events = new List<UiaEv>();
+        readonly Stopwatch _clock = Stopwatch.StartNew();
+        readonly List<UiaNotifyHandler> _handlers = new List<UiaNotifyHandler>();
+        readonly List<IntPtr> _handlerPtrs = new List<IntPtr>();
+        IntPtr _uia, _window, _root;
+        int _removeAll = 41;
+        public string Info = "";
+
+        public static UiaNotify Start(IntPtr hwnd)
+        {
+            var n = new UiaNotify();
+            try
+            {
+                n.Open(hwnd);
+            }
+            catch (BlockedException)
+            {
+                n.Dispose();
+                throw;
+            }
+            catch (Exception e)
+            {
+                n.Dispose();
+                throw new BlockedException("UIA notification events: " + e.GetType().Name + ": " + e.Message);
+            }
+            Log.W("UIA notifications: " + n.Info);
+            return n;
+        }
+
+        static T Fn<T>(IntPtr obj, int slot)
+        {
+            var vtbl = Marshal.ReadIntPtr(obj);
+            return Marshal.GetDelegateForFunctionPointer<T>(Marshal.ReadIntPtr(vtbl, slot * IntPtr.Size));
+        }
+
+        // The vtable slots of the interface's own methods, from the type
+        // library in UIAutomationCore.dll.
+        static Dictionary<string, int> Slots(ComTypes.ITypeLib lib, Guid iid)
+        {
+            var map = new Dictionary<string, int>();
+            ComTypes.ITypeInfo ti;
+            lib.GetTypeInfoOfGuid(ref iid, out ti);
+            IntPtr pAttr;
+            ti.GetTypeAttr(out pAttr);
+            try
+            {
+                var attr = Marshal.PtrToStructure<ComTypes.TYPEATTR>(pAttr);
+                for (var i = 0; i < attr.cFuncs; i++)
+                {
+                    IntPtr pFd;
+                    ti.GetFuncDesc(i, out pFd);
+                    try
+                    {
+                        var fd = Marshal.PtrToStructure<ComTypes.FUNCDESC>(pFd);
+                        string name, doc, file;
+                        int context;
+                        ti.GetDocumentation(fd.memid, out name, out doc, out context, out file);
+                        if (name != null && fd.invkind == ComTypes.INVOKEKIND.INVOKE_FUNC) map[name] = fd.oVft / IntPtr.Size;
+                    }
+                    finally
+                    {
+                        ti.ReleaseFuncDesc(pFd);
+                    }
+                }
+            }
+            finally
+            {
+                ti.ReleaseTypeAttr(pAttr);
+            }
+            return map;
+        }
+
+        void Open(IntPtr hwnd)
+        {
+            // COINIT_MULTITHREADED; UIA wants its event handlers added from an MTA.
+            CoInitializeEx(IntPtr.Zero, 0);
+            int getRoot = 5, fromHandle = 6, add = 67;
+            try
+            {
+                var lib = LoadTypeLibEx(Path.Combine(Environment.SystemDirectory, "UIAutomationCore.dll"), 2);
+                var a = Slots(lib, IidIUIAutomation);
+                var b = Slots(lib, IidIUIAutomation5);
+                int v;
+                if (a.TryGetValue("GetRootElement", out v)) getRoot = v;
+                if (a.TryGetValue("ElementFromHandle", out v)) fromHandle = v;
+                if (a.TryGetValue("RemoveAllEventHandlers", out v)) _removeAll = v;
+                if (b.TryGetValue("AddNotificationEventHandler", out v)) add = v;
+                Info = "vtable slots from the type library (" + a.Count + "+" + b.Count + " methods): ";
+            }
+            catch (Exception e)
+            {
+                Info = "type library not read (" + e.Message + "), fixed vtable slots: ";
+            }
+            Info += "GetRootElement " + getRoot + ", ElementFromHandle " + fromHandle + ", RemoveAllEventHandlers " + _removeAll + ", AddNotificationEventHandler " + add;
+
+            var clsid = ClsidCUIAutomation8;
+            var iid = IidIUIAutomation5;
+            // CLSCTX_INPROC_SERVER
+            var hr = CoCreateInstance(ref clsid, IntPtr.Zero, 1, ref iid, out _uia);
+            if (hr != 0 || _uia == IntPtr.Zero) throw new BlockedException("CoCreateInstance(CUIAutomation8, IUIAutomation5) failed: 0x" + hr.ToString("X8"));
+            hr = Fn<FromHandleFn>(_uia, fromHandle)(_uia, hwnd, out _window);
+            Info += "; ElementFromHandle 0x" + hr.ToString("X8");
+            hr = Fn<GetRootFn>(_uia, getRoot)(_uia, out _root);
+            Info += ", GetRootElement 0x" + hr.ToString("X8");
+            var ok = Register(_window, "window", add);
+            ok |= Register(_root, "desktop", add);
+            if (!ok) throw new BlockedException("no UIA notification event handler could be added: " + Info);
+        }
+
+        bool Register(IntPtr element, string source, int slot)
+        {
+            if (element == IntPtr.Zero) return false;
+            var h = new UiaNotifyHandler(this, source);
+            var p = Marshal.GetComInterfaceForObject(h, typeof(IUiaNotificationHandler));
+            _handlers.Add(h);
+            _handlerPtrs.Add(p);
+            // TreeScope_Subtree
+            var hr = Fn<AddFn>(_uia, slot)(_uia, element, 7, IntPtr.Zero, p);
+            Info += ", " + source + " handler 0x" + hr.ToString("X8");
+            return hr == 0;
+        }
+
+        internal void Got(string source, int kind, int processing, string display, string activity)
+        {
+            var e = new UiaEv { Source = source, Kind = kind, Processing = processing, Display = display, Activity = activity, Ms = _clock.ElapsedMilliseconds };
+            lock (_lock) _events.Add(e);
+            Log.W("  UIA notification (" + source + "): " + Text.Json(display) + " activity " + Text.Json(activity) + " kind " + kind + " processing " + processing);
+        }
+
+        public int Mark()
+        {
+            lock (_lock) return _events.Count;
+        }
+
+        public List<UiaEv> Since(int mark)
+        {
+            lock (_lock) return _events.Skip(mark).ToList();
+        }
+
+        // Waits up to `ms` for an event that matches, then a little longer
+        // for the ones that come with it; returns every event since `mark`.
+        public List<UiaEv> WaitSince(int mark, Func<UiaEv, bool> match, int ms)
+        {
+            if (H.WaitUntil(() => Since(mark).Any(match), ms, 100)) H.Sleep(500);
+            return Since(mark);
+        }
+
+        // "text" (activity id; window+desktop), one entry per distinct event.
+        public static string Describe(List<UiaEv> events)
+        {
+            if (events.Count == 0) return "no notification";
+            return string.Join(" / ", events.GroupBy(e => e.Display + "\u0001" + e.Activity).Select(g =>
+                Text.Json(g.First().Display) + " (" + g.First().Activity + "; " + string.Join("+", g.Select(e => e.Source).Distinct()) + ")"));
+        }
+
+        public void Dispose()
+        {
+            if (_uia != IntPtr.Zero)
+            {
+                try { Fn<RemoveAllFn>(_uia, _removeAll)(_uia); } catch (Exception e) { Log.W("RemoveAllEventHandlers: " + e.Message); }
+            }
+            foreach (var p in _handlerPtrs) Marshal.Release(p);
+            _handlerPtrs.Clear();
+            if (_window != IntPtr.Zero) { Marshal.Release(_window); _window = IntPtr.Zero; }
+            if (_root != IntPtr.Zero) { Marshal.Release(_root); _root = IntPtr.Zero; }
+            if (_uia != IntPtr.Zero) { Marshal.Release(_uia); _uia = IntPtr.Zero; }
+        }
+    }
+
     public sealed class Probes
     {
         public readonly string Dir;
@@ -1024,7 +1337,28 @@ namespace UiSmoke
     {
         public bool? TabDragDrop;
         public bool RightClickMenu;
+        // A setting whose effect the harness can see from outside (the
+        // window's WS_EX_TOPMOST), to tell when Terminal has reloaded.
+        public bool AlwaysOnTop;
+        public string CloseOnExit = "never";
+        // Extra key bindings, as (keys, action id).
+        public List<string[]> Keys = new List<string[]>();
+        // User actions, as (id, command JSON). Each has an id of its own, so
+        // that Terminal has no reason to rewrite the file.
+        public List<string[]> Actions = new List<string[]>();
         public static readonly string[] Profiles = { "A", "B", "C", "D", "E", "F", "R", "RB" };
+
+        public Cfg Bind(string keys, string id)
+        {
+            Keys.Add(new[] { keys, id });
+            return this;
+        }
+
+        public Cfg Action(string id, string commandJson, string keys)
+        {
+            Actions.Add(new[] { id, commandJson });
+            return keys == null ? this : Bind(keys, id);
+        }
 
         public static string Guid(string name)
         {
@@ -1044,12 +1378,20 @@ namespace UiSmoke
             sb.Append("  \"initialCols\": 100,\n");
             sb.Append("  \"initialRows\": 30,\n");
             if (TabDragDrop.HasValue) sb.Append("  \"enableTabDragDrop\": " + (TabDragDrop.Value ? "true" : "false") + ",\n");
+            if (AlwaysOnTop) sb.Append("  \"alwaysOnTop\": true,\n");
+            if (Actions.Count > 0)
+            {
+                sb.Append("  \"actions\": [\n");
+                sb.Append(string.Join(",\n", Actions.Select(a => "    { \"command\": " + a[1] + ", \"id\": " + Text.Json(a[0]) + " }")));
+                sb.Append("\n  ],\n");
+            }
+            var keys = new List<string[]> { new[] { "ctrl+alt+z", "Terminal.TogglePaneZoom" }, new[] { "ctrl+alt+r", "Terminal.ToggleReadOnlyMode" } };
+            keys.AddRange(Keys);
             sb.Append("  \"keybindings\": [\n");
-            sb.Append("    { \"keys\": \"ctrl+alt+z\", \"id\": \"Terminal.TogglePaneZoom\" },\n");
-            sb.Append("    { \"keys\": \"ctrl+alt+r\", \"id\": \"Terminal.ToggleReadOnlyMode\" }\n");
-            sb.Append("  ],\n");
+            sb.Append(string.Join(",\n", keys.Select(k => "    { \"keys\": " + Text.Json(k[0]) + ", \"id\": " + Text.Json(k[1]) + " }")));
+            sb.Append("\n  ],\n");
             sb.Append("  \"profiles\": {\n");
-            sb.Append("    \"defaults\": { \"closeOnExit\": \"never\", \"bellStyle\": \"none\", \"rightClickContextMenu\": " + (RightClickMenu ? "true" : "false") + " },\n");
+            sb.Append("    \"defaults\": { \"closeOnExit\": " + Text.Json(CloseOnExit) + ", \"bellStyle\": \"none\", \"rightClickContextMenu\": " + (RightClickMenu ? "true" : "false") + " },\n");
             sb.Append("    \"list\": [\n");
             for (var i = 0; i < Profiles.Length; i++)
             {
@@ -1074,6 +1416,16 @@ namespace UiSmoke
         public IntPtr Hwnd;
         public int Pid;
 
+        // Start Terminal as a basic user (runas /trustlevel:0x20000), without
+        // the administrator's rights the harness has.
+        public static bool BasicUser;
+
+        // The portable build reads its settings from next to the executable.
+        public static string SettingsPath
+        {
+            get { return Path.Combine(Path.GetDirectoryName(H.Exe), "settings", "settings.json"); }
+        }
+
         public static Rc DefaultPlace()
         {
             var w = Math.Min(1000, H.Work.W - 40);
@@ -1091,9 +1443,8 @@ namespace UiSmoke
             c.ProbeDirs.Add(dir);
 
             var json = cfg.Json(H.ProbeExe, dir);
-            var settingsDir = Path.Combine(Path.GetDirectoryName(H.Exe), "settings");
-            Directory.CreateDirectory(settingsDir);
-            File.WriteAllText(Path.Combine(settingsDir, "settings.json"), json, new UTF8Encoding(false));
+            Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath));
+            File.WriteAllText(SettingsPath, json, new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(dir, "settings.json"), json, new UTF8Encoding(false));
 
             var s = new Session { C = c, P = new Probes(dir), Dir = dir };
@@ -1101,6 +1452,12 @@ namespace UiSmoke
             s.Launch(commandline.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries));
             s.Hwnd = s.WaitWindow(before, 30000);
             s.Pid = Native.PidOf(s.Hwnd);
+            if (BasicUser)
+            {
+                var token = Native.TokenOf(s.Pid);
+                c.Note("Terminal (pid " + s.Pid + ") runs with " + token.Text);
+                if (!token.Ok || token.Elevated) throw new BlockedException("Terminal did not start without elevation: " + token.Text);
+            }
             H.Dpi = (int)Math.Max(96, Native.GetDpiForWindow(s.Hwnd));
             s.Place(s.Hwnd, place ?? DefaultPlace());
             s.Front();
@@ -1131,8 +1488,39 @@ namespace UiSmoke
             return s;
         }
 
+        // Rewrites settings.json under the running Terminal, which reloads it.
+        public void Rewrite(Cfg cfg, string label)
+        {
+            var json = cfg.Json(H.ProbeExe, Dir);
+            File.WriteAllText(SettingsPath, json, new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(Dir, "settings-" + label + ".json"), json, new UTF8Encoding(false));
+            Log.W("settings.json rewritten: " + label);
+        }
+
         public void Launch(params string[] args)
         {
+            if (BasicUser)
+            {
+                // runas takes the program and its arguments as one string,
+                // which it cannot quote inside.
+                var line = H.Exe + " " + string.Join(" ", args);
+                if (H.Exe.Contains(' ') || line.Contains('"')) throw new BlockedException("runas /trustlevel cannot start " + line);
+                var rpsi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "runas.exe"))
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WorkingDirectory = Dir,
+                };
+                rpsi.ArgumentList.Add("/trustlevel:0x20000");
+                rpsi.ArgumentList.Add(line);
+                Log.W("launch as a basic user: runas /trustlevel:0x20000 \"" + line + "\"");
+                using (var p = Process.Start(rpsi))
+                {
+                    if (!p.WaitForExit(15000)) Log.W("runas did not exit within 15 s");
+                    else if (p.ExitCode != 0) Log.W("runas exit code " + p.ExitCode);
+                }
+                return;
+            }
             var psi = new ProcessStartInfo(H.Exe) { UseShellExecute = false, WorkingDirectory = Dir };
             foreach (var a in args) psi.ArgumentList.Add(a);
             Log.W("launch WindowsTerminal.exe " + string.Join(" ", args));
@@ -1224,11 +1612,15 @@ namespace UiSmoke
         public Result R;
         public int Launches;
         public List<string> ProbeDirs = new List<string>();
+        // Put in front of the name of every check, when a scenario runs
+        // another one's steps under different conditions.
+        public string Prefix = "";
         int _shot;
         public string Id { get { return R.Id; } }
 
         public void Add(string name, string verdict, string expected, string observed)
         {
+            name = Prefix + name;
             R.Checks.Add(new Check { Name = name, Verdict = verdict, Expected = expected, Observed = observed });
             Log.W("  [" + verdict + "] " + name + " | expected: " + expected + " | observed: " + observed);
         }
