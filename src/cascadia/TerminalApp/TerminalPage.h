@@ -481,8 +481,10 @@ namespace winrt::TerminalApp::implementation
         void _ScrollToBufferEdge(ScrollDirection scrollDirection);
         void _SetAcceleratorForMenuItem(Windows::UI::Xaml::Controls::MenuFlyoutItem& menuItem, const winrt::Microsoft::Terminal::Control::KeyChord& keyChord);
 
-        safe_void_coroutine _PasteFromClipboardHandler(const IInspectable sender,
-                                                       const IInspectable eventArgs);
+        void _PasteFromClipboardHandler(const IInspectable sender,
+                                        const IInspectable eventArgs);
+        safe_void_coroutine _PasteFromClipboard(const winrt::Microsoft::Terminal::Control::TermControl control,
+                                                const bool singleLine);
 
         safe_void_coroutine _OpenHyperlinkHandler(const IInspectable sender, const Microsoft::Terminal::Control::OpenHyperlinkEventArgs eventArgs);
         static bool _IsUriSupported(const winrt::Windows::Foundation::Uri& parsedUri, std::wstring_view launchTarget);

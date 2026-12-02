@@ -3125,14 +3125,30 @@ namespace winrt::TerminalApp::implementation
 
     // Function Description:
     // - This function is called when the `TermControl` requests that we send
-    //   it the clipboard's content.
+    //   it the clipboard's content (e.g. right-click or the context menu).
+    //   Those pastes always keep their line breaks.
+    void TerminalPage::_PasteFromClipboardHandler(const IInspectable sender, const IInspectable /* args */)
+    {
+        if (const auto control = sender.try_as<TermControl>())
+        {
+            _PasteFromClipboard(control, false);
+        }
+    }
+
+    // Function Description:
+    // - Pastes the clipboard's content into the given control.
     // - Retrieves the data from the Windows Clipboard and converts it to text.
+    // - If singleLine is true, replaces the line breaks in the text with
+    //   spaces, so that it's pasted as a single line.
     // - Shows warnings if the clipboard is too big or contains multiple lines
-    //   of text.
-    // - Sends the text back to the TermControl through the event's
-    //   `HandleClipboardData` member function.
+    //   of text. Text that was collapsed to a single line doesn't contain any
+    //   line breaks, so it never triggers the multi-line warning.
+    // - Sends the text to the TermControl via `WriteInputString`.
     // - Does some of this in a background thread, as to not hang/crash the UI thread.
-    safe_void_coroutine TerminalPage::_PasteFromClipboardHandler(const IInspectable sender, const IInspectable /* args */)
+    // Arguments:
+    // - control: The control to paste into
+    // - singleLine: Whether to collapse line breaks in the clipboard text into spaces
+    safe_void_coroutine TerminalPage::_PasteFromClipboard(const TermControl control, const bool singleLine)
     try
     {
         // The old Win32 clipboard API as used below is somewhere in the order of 300-1000x faster than
@@ -3140,7 +3156,6 @@ namespace winrt::TerminalApp::implementation
         const auto weakThis = get_weak();
         const auto dispatcher = Dispatcher();
         const auto windowSettings = _currentWindowSettings();
-        const auto control = sender.as<TermControl>();
         // TODO GH#20164 these were added to ease the transition to broadcast group management; fill them in
         // Used to determine whether to emit empty pastes and strip extra whitespace
         const auto anyHasBracketedPaste = control && !control.ReadOnly() && control.BracketedPasteEnabled();
@@ -3163,6 +3178,13 @@ namespace winrt::TerminalApp::implementation
             // Until we propagate this decision-making elsewhere, this is safer; broadcast will not auto-submit commands in other panes.
             // Tracked in GH#20164
             text = winrt::hstring{ Utils::TrimPaste(text) };
+        }
+
+        // This has to happen after trimming (so that a trailing line break is trimmed, not turned
+        // into a space) and before the checks below (so that they see the text that's actually sent).
+        if (singleLine)
+        {
+            text = winrt::hstring{ Utils::CollapseNewlinesToSpaces(text) };
         }
 
         // LOAD BEARING: Send an empty bracketed paste even if the clipboard was empty.

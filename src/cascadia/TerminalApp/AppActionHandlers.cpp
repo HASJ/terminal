@@ -454,7 +454,9 @@ namespace winrt::TerminalApp::implementation
     {
         if (const auto& control{ _GetActiveControl() })
         {
-            _PasteFromClipboardHandler(control, nullptr);
+            // `paste` without args (or with args we don't recognize) pastes as-is.
+            const auto realArgs = args.ActionArgs().try_as<PasteTextArgs>();
+            _PasteFromClipboard(control, realArgs && realArgs.SingleLine());
             args.Handled(true);
         }
     }
