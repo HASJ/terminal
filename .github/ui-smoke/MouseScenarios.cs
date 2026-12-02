@@ -809,11 +809,12 @@ namespace UiSmoke
             H.WaitUntil(() => Windows() == 1, 4000);
             var n = Windows();
             c.Expect(part + ": window 2 closes", n == 1, "1 window", n + " windows");
-            if (Native.IsWindow(w2) && Native.IsWindowVisible(w2))
+            // A tab that no window takes is dropped outside, which moves it to
+            // a window where it was dropped: say where each other window is.
+            foreach (var w in H.TermWindows())
             {
-                // A tab that no window takes is dropped outside, which moves
-                // a window with a single tab to where it was dropped.
-                c.Note(part + ": window 2 is still open, at " + Native.WindowRect(w2) + " (before the drag " + w2Before + "), with " + s.Snap(w2).Describe());
+                if (w == w1) continue;
+                c.Note(part + ": " + (w == w2 ? "window 2 is still open" : "a window other than 1 and 2 is open") + ", at " + Native.WindowRect(w) + " (window 2 was at " + w2Before + " before the drag), with " + s.Snap(w).Describe());
             }
             var a1 = s.Snap(w1);
             switch (part)
