@@ -229,6 +229,8 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
             return winrt::make<OpenSettingsArgs>();
         case Model::ShortcutAction::OpenWorkspace:
             return winrt::make<OpenWorkspaceArgs>();
+        case Model::ShortcutAction::PasteText:
+            return winrt::make<PasteTextArgs>();
         case Model::ShortcutAction::SetFocusMode:
             return winrt::make<SetFocusModeArgs>();
         case Model::ShortcutAction::SetFullScreen:

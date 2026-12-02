@@ -100,7 +100,9 @@ namespace SettingsModelUnitTests
             VERIFY_IS_NOT_NULL(command);
             VERIFY_IS_NOT_NULL(command.ActionAndArgs());
             VERIFY_ARE_EQUAL(ShortcutAction::PasteText, command.ActionAndArgs().Action());
-            VERIFY_IS_NULL(command.ActionAndArgs().Args());
+            const auto& realArgs = command.ActionAndArgs().Args().try_as<PasteTextArgs>();
+            VERIFY_IS_NOT_NULL(realArgs);
+            VERIFY_IS_FALSE(realArgs.SingleLine());
         }
         {
             auto warnings = implementation::Command::LayerJson(commands, commands2Json, OriginTag::None);

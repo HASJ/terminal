@@ -291,8 +291,16 @@ namespace SettingsModelUnitTests
     void SerializationTests::Actions()
     {
         // simple command
+        // Note: `paste` has args (singleLine), so even if it's written as a plain
+        // string it's serialized back as an object.
         static constexpr std::string_view actionsString1{ R"([
-                                                { "command": "paste", "id": "Test.Paste" }
+                                                { "command": { "action": "paste" }, "id": "Test.Paste" }
+                                            ])" };
+        static constexpr std::string_view actionsString1B{ R"([
+                                                { "command": { "action": "paste", "singleLine": false }, "id": "Test.PasteMultiline" }
+                                            ])" };
+        static constexpr std::string_view actionsString1C{ R"([
+                                                { "command": { "action": "paste", "singleLine": true }, "id": "Test.PasteSingleLine" }
                                             ])" };
 
         // complex command
@@ -423,6 +431,8 @@ namespace SettingsModelUnitTests
 
         Log::Comment(L"simple command");
         RoundtripTest<implementation::ActionMap>(actionsString1);
+        RoundtripTest<implementation::ActionMap>(actionsString1B);
+        RoundtripTest<implementation::ActionMap>(actionsString1C);
 
         Log::Comment(L"complex commands");
         RoundtripTest<implementation::ActionMap>(actionsString2A);

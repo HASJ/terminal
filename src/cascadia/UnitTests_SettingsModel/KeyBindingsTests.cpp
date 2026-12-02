@@ -288,6 +288,10 @@ namespace SettingsModelUnitTests
             { "command": { "action": "copy", "singleLine": false }, "id": "Test.CopyMultiline", "keys": ["ctrl+shift+c"] },
             { "command": { "action": "copy", "singleLine": true }, "id": "Test.CopySingleline", "keys": ["alt+shift+c"] },
 
+            { "command": "paste", "id": "Test.PasteNoArgs", "keys": ["ctrl+v"] },
+            { "command": { "action": "paste", "singleLine": false }, "id": "Test.PasteMultiline", "keys": ["ctrl+shift+v"] },
+            { "command": { "action": "paste", "singleLine": true }, "id": "Test.PasteSingleline", "keys": ["alt+shift+v"] },
+
             { "command": "newTab", "id": "Test.NewTabNoArgs", "keys": ["ctrl+t"] },
             { "command": { "action": "newTab", "index": 0 }, "id": "Test.NewTab0", "keys": ["ctrl+shift+t"] },
             { "command": { "action": "newTab", "index": 11 }, "id": "Test.NewTab11", "keys": ["ctrl+shift+y"] },
@@ -305,7 +309,7 @@ namespace SettingsModelUnitTests
         auto actionMap = winrt::make_self<implementation::ActionMap>();
         VERIFY_ARE_EQUAL(0u, actionMap->_KeyMap.size());
         actionMap->LayerJson(bindings0Json, OriginTag::None);
-        VERIFY_ARE_EQUAL(10u, actionMap->_KeyMap.size());
+        VERIFY_ARE_EQUAL(13u, actionMap->_KeyMap.size());
 
         {
             Log::Comment(NoThrowString().Format(
@@ -333,6 +337,39 @@ namespace SettingsModelUnitTests
             KeyChord kc{ false, true, true, false, static_cast<int32_t>('C'), 0 };
             auto actionAndArgs = ::TestUtils::GetActionAndArgs(*actionMap, kc);
             const auto& realArgs = actionAndArgs.Args().as<CopyTextArgs>();
+            // Verify the args have the expected value
+            VERIFY_IS_TRUE(realArgs.SingleLine());
+        }
+
+        {
+            Log::Comment(NoThrowString().Format(
+                L"Verify that `paste` without args parses as Paste(SingleLine=false)"));
+            KeyChord kc{ true, false, false, false, static_cast<int32_t>('V'), 0 };
+            auto actionAndArgs = ::TestUtils::GetActionAndArgs(*actionMap, kc);
+            VERIFY_ARE_EQUAL(ShortcutAction::PasteText, actionAndArgs.Action());
+            const auto& realArgs = actionAndArgs.Args().as<PasteTextArgs>();
+            // Verify the args have the expected value
+            VERIFY_IS_FALSE(realArgs.SingleLine());
+        }
+
+        {
+            Log::Comment(NoThrowString().Format(
+                L"Verify that `paste` with singleLine=false parses them correctly"));
+            KeyChord kc{ true, false, true, false, static_cast<int32_t>('V'), 0 };
+            auto actionAndArgs = ::TestUtils::GetActionAndArgs(*actionMap, kc);
+            VERIFY_ARE_EQUAL(ShortcutAction::PasteText, actionAndArgs.Action());
+            const auto& realArgs = actionAndArgs.Args().as<PasteTextArgs>();
+            // Verify the args have the expected value
+            VERIFY_IS_FALSE(realArgs.SingleLine());
+        }
+
+        {
+            Log::Comment(NoThrowString().Format(
+                L"Verify that `paste` with singleLine=true parses them correctly"));
+            KeyChord kc{ false, true, true, false, static_cast<int32_t>('V'), 0 };
+            auto actionAndArgs = ::TestUtils::GetActionAndArgs(*actionMap, kc);
+            VERIFY_ARE_EQUAL(ShortcutAction::PasteText, actionAndArgs.Action());
+            const auto& realArgs = actionAndArgs.Args().as<PasteTextArgs>();
             // Verify the args have the expected value
             VERIFY_IS_TRUE(realArgs.SingleLine());
         }

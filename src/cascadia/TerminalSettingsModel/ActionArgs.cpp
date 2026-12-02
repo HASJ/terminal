@@ -9,6 +9,7 @@
 #include "BaseContentArgs.g.cpp"
 #include "NewTerminalArgs.g.cpp"
 #include "CopyTextArgs.g.cpp"
+#include "PasteTextArgs.g.cpp"
 #include "NewTabArgs.g.cpp"
 #include "SwitchToTabArgs.g.cpp"
 #include "ResizePaneArgs.g.cpp"
@@ -278,6 +279,16 @@ namespace winrt::Microsoft::Terminal::Settings::Model::implementation
         }
 
         return winrt::hstring{ str };
+    }
+
+    winrt::hstring PasteTextArgs::GenerateName(const winrt::WARC::ResourceContext& context) const
+    {
+        if (SingleLine())
+        {
+            return RS_switchable_(L"PasteAsSingleLineCommandName");
+        }
+
+        return RS_switchable_(L"PasteTextCommandKey");
     }
 
     winrt::hstring NewTabArgs::GenerateName(const winrt::WARC::ResourceContext& context) const

@@ -940,6 +940,28 @@
         }
       ]
     },
+    "PasteAction": {
+      "description": "Arguments corresponding to a Paste Text Action",
+      "allOf": [
+        {
+          "$ref": "#/$defs/ShortcutAction"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "paste"
+            },
+            "singleLine": {
+              "type": "boolean",
+              "default": false,
+              "description": "If true, the pasted content will be pasted as a single line: line breaks in the clipboard text are replaced with spaces. If false, newlines persist from the clipboard text."
+            }
+          }
+        }
+      ]
+    },
     "NewTabAction": {
       "description": "Arguments corresponding to a New Tab Action",
       "allOf": [
@@ -2182,6 +2204,9 @@
             },
             {
               "$ref": "#/$defs/CopyAction"
+            },
+            {
+              "$ref": "#/$defs/PasteAction"
             },
             {
               "$ref": "#/$defs/ShortcutActionName"
