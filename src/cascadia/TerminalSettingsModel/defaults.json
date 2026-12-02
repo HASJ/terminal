@@ -606,6 +606,7 @@
         // Clipboard Integration
         { "command": { "action": "copy", "singleLine": false }, "id": "Terminal.CopyToClipboard" },
         { "command": "paste", "id": "Terminal.PasteFromClipboard" },
+        { "command": { "action": "paste", "singleLine": true }, "id": "Terminal.PasteFromClipboardAsSingleLine" },
         { "command": "selectAll", "id": "Terminal.SelectAll" },
         { "command": "markMode", "id": "Terminal.ToggleMarkMode" },
         { "command": "toggleBlockSelection", "id": "Terminal.ToggleBlockSelection" },
@@ -756,7 +757,7 @@
         { "keys": "ctrl+insert", "id": "Terminal.CopyToClipboard" },
         { "keys": "enter", "id": "Terminal.CopyToClipboard" },
         { "keys": "ctrl+shift+v", "id": "Terminal.PasteFromClipboard" },
-        { "keys": "shift+insert", "id": "Terminal.PasteFromClipboard" },
+        { "keys": "shift+insert", "id": "Terminal.PasteFromClipboardAsSingleLine" },
         { "keys": "ctrl+shift+a", "id": "Terminal.SelectAll" },
         { "keys": "ctrl+shift+m", "id": "Terminal.ToggleMarkMode" },
         { "keys": "menu", "id": "Terminal.ShowContextMenu" },
