@@ -1510,14 +1510,23 @@ namespace UiSmoke
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     WorkingDirectory = Dir,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
                 };
                 rpsi.ArgumentList.Add("/trustlevel:0x20000");
                 rpsi.ArgumentList.Add(line);
                 Log.W("launch as a basic user: runas /trustlevel:0x20000 \"" + line + "\"");
                 using (var p = Process.Start(rpsi))
                 {
-                    if (!p.WaitForExit(15000)) Log.W("runas did not exit within 15 s");
-                    else if (p.ExitCode != 0) Log.W("runas exit code " + p.ExitCode);
+                    var output = p.StandardOutput.ReadToEndAsync();
+                    var errors = p.StandardError.ReadToEndAsync();
+                    if (!p.WaitForExit(15000))
+                    {
+                        Log.W("runas did not exit within 15 s");
+                        return;
+                    }
+                    var said = (output.Result + " " + errors.Result).Trim();
+                    if (p.ExitCode != 0 || said.Length > 0) C.Note("runas exit code " + p.ExitCode + (said.Length > 0 ? ": " + said : ""));
                 }
                 return;
             }
@@ -1612,7 +1621,7 @@ namespace UiSmoke
         public Result R;
         public int Launches;
         public List<string> ProbeDirs = new List<string>();
-        // Put in front of the name of every check, when a scenario runs
+        // Put in front of every check name and note, when a scenario runs
         // another one's steps under different conditions.
         public string Prefix = "";
         int _shot;
@@ -1644,6 +1653,7 @@ namespace UiSmoke
 
         public void Note(string s)
         {
+            s = Prefix + s;
             R.Notes.Add(s);
             Log.W("  note: " + s);
         }
