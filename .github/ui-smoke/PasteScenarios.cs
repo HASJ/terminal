@@ -1,5 +1,7 @@
 // The scenarios of the paste build (dev/paste-in-line): shift+insert pastes
-// the clipboard as a single line, without the multi-line paste warning.
+// the clipboard as a single line, without the multi-line paste warning. P6 and
+// P7 run checks of the mouse build on this one, which has none of its changes,
+// so a failure there can be told from what Terminal did before.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -20,7 +22,23 @@ namespace UiSmoke
                 new Scenario("P3", "Bracketed paste: shift+insert and ctrl+shift+v", P3),
                 new Scenario("P4", "Right-click paste stays multi-line and warns like a plain paste", P4),
                 new Scenario("P5", "The command palette lists Paste as single line and Paste", P5),
+                new Scenario("P6", "Control for the mouse build's M18: text and file drags onto a pane", P6) { NeedsDragDrop = true, TimeoutSec = 240 },
+                new Scenario("P7", "Control for the mouse build's M17: Esc during a tab drag along the strip", P7) { NeedsDragDrop = true },
             };
+        }
+
+        static void P6(Ctx c)
+        {
+            Parts(c, P6Text, P6File);
+        }
+
+        static void P6Text(Ctx c) { c.AsControl("mouse", () => TextDrop(c, PasteCfg())); }
+
+        static void P6File(Ctx c) { c.AsControl("mouse", () => FileDrop(c, PasteCfg())); }
+
+        static void P7(Ctx c)
+        {
+            c.AsControl("mouse", () => EscOnStrip(c, PasteCfg()));
         }
 
         static Session StartR(Ctx c, string commandline = "new-tab -p R", params string[] terms)

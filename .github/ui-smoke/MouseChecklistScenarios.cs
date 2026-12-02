@@ -338,7 +338,30 @@ namespace UiSmoke
 
         static void M17(Ctx c)
         {
-            Parts(c, M17Tab, M17Pane);
+            Parts(c, M17Tab, M17Pane, M17Strip);
+        }
+
+        static void M17Strip(Ctx c)
+        {
+            EscOnStrip(c, MouseCfg());
+        }
+
+        // Esc while a tab is dragged along the tab strip, over no other tab, so
+        // nothing springs: tells whether Esc after a spring-load does anything
+        // that a plain Esc does not. The paste build runs it too (P7).
+        static void EscOnStrip(Ctx c, Cfg cfg)
+        {
+            var s = Session.Start(c, cfg, "new-tab -p A ; new-tab -p B", Ids("A", "B"), 2, Ids("B"));
+            var s0 = s.Snap();
+            var pids = Pids(s, "A", "B");
+            var tab = TabAt(s0, 1).Rect;
+            Input.Drag(tab.Center, tab.At(0.9, 0.5), new DragPlan { HoverMs = 400, Escape = true, AtTarget = () => c.Shot("strip-before-esc") });
+            var n = WindowsAfter(1500);
+            c.Expect("strip: no window torn out", n == 1, "1 window", n + " windows");
+            var s1 = s.Snap();
+            c.Expect("strip: tab 2 is still selected", s1.SelectedIndex == 1 && s1.TermIds == "B", "tab 2 selected, showing B", s1.Describe());
+            c.Eq("strip: nothing merged or moved", "A | B", Layout(s));
+            ExpectAlive(c, s, pids);
         }
 
         static void M17Tab(Ctx c)
@@ -509,9 +532,14 @@ namespace UiSmoke
             return new Rc(x, H.Work.Y + 150, w, h);
         }
 
-        static void M18Text(Ctx c)
+        static void M18Text(Ctx c) { TextDrop(c, MouseCfg()); }
+
+        static void M18File(Ctx c) { FileDrop(c, MouseCfg()); }
+
+        // The paste build runs these too (P6), as a control.
+        static void TextDrop(Ctx c, Cfg cfg)
         {
-            var s = Session.Start(c, MouseCfg(), "new-tab -p A", Ids("A"), 1, Ids("A"));
+            var s = Session.Start(c, cfg, "new-tab -p A", Ids("A"), 1, Ids("A"));
             var s0 = s.Snap();
             const string text = "dragged-text-18";
             using (var src = new DragSource("drag me (text)", () => new WF.DataObject(WF.DataFormats.UnicodeText, text), SourcePlace(s, 320, 160)))
@@ -521,11 +549,11 @@ namespace UiSmoke
             }
         }
 
-        static void M18File(Ctx c)
+        static void FileDrop(Ctx c, Cfg cfg)
         {
-            var s = Session.Start(c, MouseCfg(), "new-tab -p A", Ids("A"), 1, Ids("A"));
+            var s = Session.Start(c, cfg, "new-tab -p A", Ids("A"), 1, Ids("A"));
             var s0 = s.Snap();
-            var dir = Path.Combine(H.RunDir, "M18-files");
+            var dir = Path.Combine(H.RunDir, c.Id + "-files");
             Directory.CreateDirectory(dir);
             var file = Path.Combine(dir, "drop-me.txt");
             File.WriteAllText(file, "ui smoke\r\n");
