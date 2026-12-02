@@ -77,6 +77,39 @@ namespace UiSmoke
             return string.Join(" ", ids.Select(i => i + (s.T(i) == null ? "(missing)" : s.T(i).Rect.ToString())));
         }
 
+        // Types `text` into whatever has the keyboard focus, without a click,
+        // and says which of the apps got it.
+        static string WhoGets(Session s, IntPtr hwnd, string text, params string[] ids)
+        {
+            var front = Native.GetForegroundWindow() == hwnd;
+            if (!front) s.Front(hwnd);
+            var from = ids.ToDictionary(i => i, i => s.P.Len(i));
+            Input.Type(text);
+            H.WaitUntil(() => ids.Any(i => s.P.Delta(i, from[i]).Length >= text.Length), 3000, 100);
+            H.Sleep(400);
+            var got = ids.Where(i => s.P.Delta(i, from[i]).Length > 0).Select(i => i + " got " + Text.Vis(s.P.Delta(i, from[i]))).ToList();
+            return (got.Count == 0 ? "nobody" : string.Join(", ", got)) + (front ? "" : " (the window was brought to the front first, without a click)");
+        }
+
+        // After a merge or a move, typed keys (no click) reach the moved pane
+        // `target` and none of `others`.
+        static void ExpectKeys(Ctx c, Session s, IntPtr hwnd, string label, string target, string[] others, string text)
+        {
+            var front = Native.GetForegroundWindow() == hwnd;
+            if (!front) s.Front(hwnd);
+            var ids = new[] { target }.Concat(others).ToArray();
+            var from = ids.ToDictionary(i => i, i => s.P.Len(i));
+            Input.Type(text);
+            H.WaitUntil(() => ids.Any(i => s.P.Delta(i, from[i]).Length >= text.Length), 3000, 100);
+            H.Sleep(400);
+            var got = s.P.Delta(target, from[target]);
+            var stray = others.Where(o => s.P.Delta(o, from[o]).Length > 0).Select(o => o + " got " + Text.Vis(s.P.Delta(o, from[o]))).ToList();
+            c.Expect(label + ": the keyboard focus is in the moved pane " + target, got == text && stray.Count == 0,
+                     "typed keys (no click) reach " + target + " only",
+                     target + " got " + Text.Vis(got) + (stray.Count > 0 ? "; " + string.Join("; ", stray) : "") +
+                     (front ? "" : "; the window was not in the foreground and was brought there without a click"));
+        }
+
         static void M0(Ctx c)
         {
             var s = Session.Start(c, MouseCfg(), TwoPanes, Ids("A", "B"), 1, Ids("A", "B"));
@@ -251,6 +284,7 @@ namespace UiSmoke
             var a = s1.T("A");
             var b = s1.T("B");
             c.Expect("B is split to the right of A", a != null && b != null && b.Rect.X >= a.Rect.Right - 2 && Near(a.Rect.Y, b.Rect.Y, 3), "B right of A", Rects(s1, "A", "B"));
+            ExpectKeys(c, s, s.Hwnd, "after the merge", "B", Ids("A"), "k4");
             var n = WindowsAfter(1500);
             c.Expect("one window", n == 1, "1 window", n + " windows");
             ExpectAlive(c, s, pids);
@@ -402,6 +436,7 @@ namespace UiSmoke
                 var n = Windows();
                 c.Expect(label + ": window 2 closes", n == 1, "1 window", n + " windows");
                 JudgeZone(c, label, zone, a0, baseline, preview, s.Snap(w1));
+                ExpectKeys(c, s, w1, label, "B", Ids("A", "C"), "w" + zone.Substring(0, 2));
                 ExpectAlive(c, s, pids);
             }
             finally
@@ -480,6 +515,7 @@ namespace UiSmoke
                 }
 
                 JudgeZone(c, zone, zone, mid, baseline, preview, s.Snap());
+                ExpectKeys(c, s, s.Hwnd, zone, "B", Ids("A", "C"), "s" + zone.Substring(0, 2));
                 ExpectAlive(c, s, pids);
             }
             finally
@@ -631,6 +667,7 @@ namespace UiSmoke
         {
             const string command = "Move pane to new tab";
             var s = Session.Start(c, MouseCfg(), TwoPanes, Ids("A", "B"), 1, Ids("A", "B"));
+            var pids = Pids(s, "A", "B");
             Focus(s, "B");
             var names = Palette(s, command);
             c.Shot("palette");
@@ -640,6 +677,7 @@ namespace UiSmoke
                 Uia.Click(item);
                 H.WaitUntil(() => s.Snap().Tabs.Count == 2, 3000);
                 c.Eq("the palette command moves B to a new tab", "A | B", Layout(s));
+                ExpectAlive(c, s, pids);
             }
             else
             {
@@ -665,6 +703,7 @@ namespace UiSmoke
             c.Expect("a single pane stays where it is", n == 1 && s1.Tabs.Count == 1 && s1.TermIds == "A", "1 window, 1 tab with A", n + " windows, " + s1.Describe());
 
             s = Session.Start(c, MouseCfg(menu: true), TwoPanes, Ids("A", "B"), 1, Ids("A", "B"));
+            pids = Pids(s, "A", "B");
             Focus(s, "B");
             Input.Click(Need(s.Snap(), "B").Rect.Center, Btn.Right);
             var menuItem = WaitFor(s, command, null, 4000);
@@ -674,6 +713,7 @@ namespace UiSmoke
                 Uia.Click(menuItem);
                 H.WaitUntil(() => s.Snap().Tabs.Count == 2, 3000);
                 c.Eq("the menu command moves B to a new tab", "A | B", Layout(s));
+                ExpectAlive(c, s, pids);
             }
             else
             {
@@ -763,20 +803,20 @@ namespace UiSmoke
             }
         }
 
-        // Opens a second window of the session's Terminal with a tab of B, at
-        // `place`, and brings it to the front.
-        static IntPtr OpenSecondWindow(Ctx c, Session s, string label, Rc place)
+        // Opens a second window of the session's Terminal with a tab of
+        // `profile`, at `place`, and brings it to the front.
+        static IntPtr OpenSecondWindow(Ctx c, Session s, string label, Rc place, string profile = "B")
         {
             var before = H.TermWindows();
-            s.Launch("-w", "new", "new-tab", "-p", "B");
+            s.Launch("-w", "new", "new-tab", "-p", profile);
             var w2 = s.WaitWindow(before, 20000);
             s.Place(w2, place);
             s.Front(w2);
-            if (!H.WaitUntil(() => s.P.Ready("B"), 20000)) throw new BlockedException("probe B did not start");
+            if (!H.WaitUntil(() => s.P.Ready(profile), 20000)) throw new BlockedException("probe " + profile + " did not start");
             Snap b0 = null;
-            if (!H.WaitUntil(() => { b0 = s.Snap(w2); return b0.Tabs.Count == 1 && b0.TermIds == "B"; }, 15000))
+            if (!H.WaitUntil(() => { b0 = s.Snap(w2); return b0.Tabs.Count == 1 && b0.TermIds == profile; }, 15000))
             {
-                throw new BlockedException("window 2 did not show B: " + (b0 == null ? "no snapshot" : b0.Describe()));
+                throw new BlockedException("window 2 did not show " + profile + ": " + (b0 == null ? "no snapshot" : b0.Describe()));
             }
             c.Expect(label + ": both windows belong to one process", Native.PidOf(w2) == s.Pid, "pid " + s.Pid, "pid " + Native.PidOf(w2));
             return w2;
@@ -821,14 +861,18 @@ namespace UiSmoke
             {
                 case "header":
                     c.Expect("header: B merged into A's tab", a1.Tabs.Count == 1 && a1.TermIds == "A,B", "1 tab with A,B", a1.Describe());
+                    ExpectKeys(c, s, w1, "header", "B", Ids("A"), "xh");
                     break;
                 case "content":
                     var a = a1.T("A");
                     var b = a1.T("B");
                     c.Expect("content: B split off on the left of A", a1.Tabs.Count == 1 && a != null && b != null && b.Rect.Right <= a.Rect.X + 2, "1 tab, B left of A", a1.Describe());
+                    ExpectKeys(c, s, w1, "content", "B", Ids("A"), "xc");
                     break;
                 default:
                     c.Expect("strip: B became a second tab of window 1", a1.TabNames == "A,B", "tabs A,B", a1.Describe());
+                    // Not a merge: B is a tab of its own, so only say where the keys go.
+                    c.Note("strip: typed keys (no click) reach " + WhoGets(s, w1, "xs", "A", "B"));
                     break;
             }
             ExpectAlive(c, s, pids);
