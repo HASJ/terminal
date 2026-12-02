@@ -256,10 +256,12 @@ namespace UiSmoke
             ExpectAlive(c, s, pids);
         }
 
+        static readonly string[] Zones = { "left", "right", "top", "bottom", "centre" };
+
         static void M5(Ctx c)
         {
             var first = true;
-            foreach (var zone in new[] { "left", "right", "top", "bottom", "centre" })
+            foreach (var zone in Zones)
             {
                 try
                 {
@@ -270,6 +272,142 @@ namespace UiSmoke
                     c.Blocked(zone + ": harness", "the drop can be set up and observed", e.Message);
                 }
                 first = false;
+            }
+
+            // The same zones for a tab of another window, which is dropped
+            // onto the content of the tab that window shows, without a
+            // spring-load: the zones get tested even when the spring-load
+            // doesn't work.
+            foreach (var zone in Zones)
+            {
+                try
+                {
+                    M5ZoneFromWindow(c, zone);
+                }
+                catch (BlockedException e)
+                {
+                    c.Blocked("from window 2, " + zone + ": harness", "the drop can be set up and observed", e.Message);
+                }
+            }
+        }
+
+        static Pt ZonePoint(Rc content, string zone)
+        {
+            switch (zone)
+            {
+                case "left": return content.At(0.08, 0.5);
+                case "right": return content.At(0.92, 0.5);
+                case "top": return content.At(0.5, 0.08);
+                case "bottom": return content.At(0.5, 0.92);
+                default: return content.At(0.42, 0.55);
+            }
+        }
+
+        // Judges a drop of B onto a tab with A and C (C active) in `zone`:
+        // the preview from the screenshots before and while over the zone
+        // (`mid` is the tab as it was shown then), and where B ended up (`f`).
+        static void JudgeZone(Ctx c, string label, string zone, Snap mid, Bitmap baseline, Bitmap preview, Snap f)
+        {
+            var mA = mid.T("A").Rect;
+            var mC = mid.T("C").Rect;
+            var area = mid.Content;
+            Rc where, elsewhere;
+            switch (zone)
+            {
+                case "left": where = area.LeftHalf; elsewhere = area.RightHalf; break;
+                case "right": where = area.RightHalf; elsewhere = area.LeftHalf; break;
+                case "top": where = area.TopHalf; elsewhere = area.BottomHalf; break;
+                case "bottom": where = area.BottomHalf; elsewhere = area.TopHalf; break;
+                default: where = mC.W >= mC.H ? mC.RightHalf : mC.BottomHalf; elsewhere = mA; break;
+            }
+            if (baseline != null && preview != null)
+            {
+                ExpectPreview(c, label + ": the preview shows where the tab goes",
+                              Shots.ChangedFraction(baseline, preview, where.Inset(0.12)),
+                              Shots.ChangedFraction(baseline, preview, elsewhere.Inset(0.12)), where, elsewhere);
+            }
+            else
+            {
+                c.Blocked(label + ": the preview shows where the tab goes", "two screenshots", "a screenshot is missing");
+            }
+
+            c.Expect(label + ": one tab is left", f.Tabs.Count == 1, "1 tab", f.Describe());
+            c.Expect(label + ": it has A, B and C", f.TermIds == "A,B,C", "A,B,C", f.TermIds);
+            var b = f.T("B");
+            if (b == null) return;
+            var r = b.Rect;
+            var tx = Math.Max(16, area.W / 25);
+            var ty = Math.Max(16, area.H / 25);
+            bool ok;
+            string expected;
+            switch (zone)
+            {
+                case "left":
+                    ok = Near(r.X, area.X, tx) && Near(r.W, area.W / 2, area.W / 10) && Near(r.H, area.H, ty);
+                    expected = "B in the left half of " + area + ", full height";
+                    break;
+                case "right":
+                    ok = Near(r.Right, area.Right, tx) && Near(r.W, area.W / 2, area.W / 10) && Near(r.H, area.H, ty);
+                    expected = "B in the right half of " + area + ", full height";
+                    break;
+                case "top":
+                    ok = Near(r.Y, area.Y, ty) && Near(r.H, area.H / 2, area.H / 10) && Near(r.W, area.W, tx);
+                    expected = "B in the top half of " + area + ", full width";
+                    break;
+                case "bottom":
+                    ok = Near(r.Bottom, area.Bottom, ty) && Near(r.H, area.H / 2, area.H / 10) && Near(r.W, area.W, tx);
+                    expected = "B in the bottom half of " + area + ", full width";
+                    break;
+                default:
+                    var half = mC.W >= mC.H ? mC.RightHalf : mC.BottomHalf;
+                    ok = Near(r.X, half.X, tx) && Near(r.Y, half.Y, ty) && Near(r.Right, half.Right, tx) && Near(r.Bottom, half.Bottom, ty);
+                    expected = "B in " + half + ", the half of the active pane C " + mC;
+                    break;
+            }
+            c.Expect(label + ": B is where the zone says", ok, expected, Rects(f, "A", "B", "C"));
+            if (zone == "centre")
+            {
+                var a = f.T("A");
+                c.Expect(label + ": A is unchanged", a != null && a.Rect.Same(mA, 3), mA.ToString(), Rects(f, "A"));
+            }
+        }
+
+        static void M5ZoneFromWindow(Ctx c, string zone)
+        {
+            var label = "from window 2, " + zone;
+            Rc p1, p2;
+            TwoWindowPlaces(out p1, out p2);
+            var s = Session.Start(c, MouseCfg(), "new-tab -p A ; split-pane -V -p C", Ids("A", "C"), 1, Ids("A", "C"), p1);
+            var w1 = s.Hwnd;
+            var w2 = OpenSecondWindow(c, s, label, p2);
+            var pids = Pids(s, "A", "B", "C");
+            var a0 = s.Snap(w1);
+            var b0 = s.Snap(w2);
+            if (a0.TermIds != "A,C") throw new BlockedException("window 1 does not show A and C: " + a0.Describe());
+            H.Sleep(300);
+            Bitmap baseline = Shots.Grab(), preview = null;
+            try
+            {
+                c.Save(baseline, "window-" + zone + "-before");
+                Input.Drag(TabAt(b0, 0).Rect.Center, ZonePoint(a0.Content, zone), new DragPlan
+                {
+                    HoverMs = 700,
+                    AtTarget = () =>
+                    {
+                        preview = Shots.Grab();
+                        c.Save(preview, "window-" + zone + "-preview");
+                    },
+                });
+                H.WaitUntil(() => Windows() == 1, 4000);
+                var n = Windows();
+                c.Expect(label + ": window 2 closes", n == 1, "1 window", n + " windows");
+                JudgeZone(c, label, zone, a0, baseline, preview, s.Snap(w1));
+                ExpectAlive(c, s, pids);
+            }
+            finally
+            {
+                baseline.Dispose();
+                if (preview != null) preview.Dispose();
             }
         }
 
@@ -315,15 +453,7 @@ namespace UiSmoke
                 c.Save(baseline, zone + "-spring-loaded");
             }));
 
-            Pt target;
-            switch (zone)
-            {
-                case "left": target = cr.At(0.08, 0.5); break;
-                case "right": target = cr.At(0.92, 0.5); break;
-                case "top": target = cr.At(0.5, 0.08); break;
-                case "bottom": target = cr.At(0.5, 0.92); break;
-                default: target = cr.At(0.42, 0.55); break;
-            }
+            var target = ZonePoint(cr, zone);
             plan.AtTarget = () =>
             {
                 preview = Shots.Grab();
@@ -344,73 +474,12 @@ namespace UiSmoke
                 c.Expect(zone + ": hovering over tab 1 shows it", switched, "tab 1 selected, panes A and C shown", mid == null ? "no snapshot" : mid.Describe());
                 if (!switched)
                 {
-                    c.Blocked(zone + ": the drop", "a drop onto tab 1's content", "tab 1 was not shown, so the drop went elsewhere");
+                    var after = s.Snap();
+                    c.Blocked(zone + ": the drop", "a drop onto tab 1's content", "tab 1 was not shown, so the drop went onto B's own content; afterwards " + after.Describe());
                     return;
                 }
 
-                var mA = mid.T("A").Rect;
-                var mC = mid.T("C").Rect;
-                var area = mid.Content;
-                Rc where, elsewhere;
-                switch (zone)
-                {
-                    case "left": where = area.LeftHalf; elsewhere = area.RightHalf; break;
-                    case "right": where = area.RightHalf; elsewhere = area.LeftHalf; break;
-                    case "top": where = area.TopHalf; elsewhere = area.BottomHalf; break;
-                    case "bottom": where = area.BottomHalf; elsewhere = area.TopHalf; break;
-                    default: where = mC.W >= mC.H ? mC.RightHalf : mC.BottomHalf; elsewhere = mA; break;
-                }
-                if (baseline != null && preview != null)
-                {
-                    ExpectPreview(c, zone + ": the preview shows where the tab goes",
-                                  Shots.ChangedFraction(baseline, preview, where.Inset(0.12)),
-                                  Shots.ChangedFraction(baseline, preview, elsewhere.Inset(0.12)), where, elsewhere);
-                }
-                else
-                {
-                    c.Blocked(zone + ": the preview shows where the tab goes", "two screenshots", "a screenshot is missing");
-                }
-
-                var f = s.Snap();
-                c.Expect(zone + ": one tab is left", f.Tabs.Count == 1, "1 tab", f.Describe());
-                c.Expect(zone + ": it has A, B and C", f.TermIds == "A,B,C", "A,B,C", f.TermIds);
-                var b = f.T("B");
-                if (b == null) return;
-                var r = b.Rect;
-                var tx = Math.Max(16, area.W / 25);
-                var ty = Math.Max(16, area.H / 25);
-                bool ok;
-                string expected;
-                switch (zone)
-                {
-                    case "left":
-                        ok = Near(r.X, area.X, tx) && Near(r.W, area.W / 2, area.W / 10) && Near(r.H, area.H, ty);
-                        expected = "B in the left half of " + area + ", full height";
-                        break;
-                    case "right":
-                        ok = Near(r.Right, area.Right, tx) && Near(r.W, area.W / 2, area.W / 10) && Near(r.H, area.H, ty);
-                        expected = "B in the right half of " + area + ", full height";
-                        break;
-                    case "top":
-                        ok = Near(r.Y, area.Y, ty) && Near(r.H, area.H / 2, area.H / 10) && Near(r.W, area.W, tx);
-                        expected = "B in the top half of " + area + ", full width";
-                        break;
-                    case "bottom":
-                        ok = Near(r.Bottom, area.Bottom, ty) && Near(r.H, area.H / 2, area.H / 10) && Near(r.W, area.W, tx);
-                        expected = "B in the bottom half of " + area + ", full width";
-                        break;
-                    default:
-                        var half = mC.W >= mC.H ? mC.RightHalf : mC.BottomHalf;
-                        ok = Near(r.X, half.X, tx) && Near(r.Y, half.Y, ty) && Near(r.Right, half.Right, tx) && Near(r.Bottom, half.Bottom, ty);
-                        expected = "B in " + half + ", the half of the active pane C " + mC;
-                        break;
-                }
-                c.Expect(zone + ": B is where the zone says", ok, expected, Rects(f, "A", "B", "C"));
-                if (zone == "centre")
-                {
-                    var a = f.T("A");
-                    c.Expect("centre: A is unchanged", a != null && a.Rect.Same(mA, 3), mA.ToString(), Rects(f, "A"));
-                }
+                JudgeZone(c, zone, zone, mid, baseline, preview, s.Snap());
                 ExpectAlive(c, s, pids);
             }
             finally
