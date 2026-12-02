@@ -227,6 +227,10 @@
   <data name="CloseOtherPanesText" xml:space="preserve">
     <value>Close other panes</value>
   </data>
+  <data name="MovePaneToNewTabText" xml:space="preserve">
+    <value>Move pane to new tab</value>
+    <comment>Text for a menu item that moves the focused pane out of its tab into a tab of its own. Also shown next to the pointer while dragging a pane over the tab row, where dropping it does the same.</comment>
+  </data>
   <data name="SearchWebText" xml:space="preserve">
     <value>Web search</value>
   </data>
@@ -954,7 +958,11 @@
   </data>
   <data name="DragMergeTabCaption" xml:space="preserve">
     <value>Merge into this tab</value>
-    <comment>The caption shown next to the pointer while dragging a tab over another tab, to tell the user that dropping it there will merge the two tabs into one tab with split panes.</comment>
+    <comment>The caption shown next to the pointer while dragging a tab (or a pane) over another tab, to tell the user that dropping it there will merge it into that tab as split panes.</comment>
+  </data>
+  <data name="DragMovePaneCaption" xml:space="preserve">
+    <value>Move pane here</value>
+    <comment>The caption shown next to the pointer while dragging a pane over an edge of its own tab, to tell the user that dropping it there will move the pane to that edge of the tab.</comment>
   </data>
   <data name="CmdAppendCommandLineDesc" xml:space="preserve">
     <value>If set, the command will be appended to the profile's default command instead of replacing it.</value>

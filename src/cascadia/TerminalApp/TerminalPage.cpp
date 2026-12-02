@@ -2581,9 +2581,10 @@ namespace winrt::TerminalApp::implementation
 
     // Method Description:
     // - Moves the currently active pane on the currently active tab to the
-    //   specified tab. If the tab index is greater than the number of
-    //   tabs, then a new tab will be created for the pane. Similarly, if a pane
-    //   is the last remaining pane on a tab, that tab will be closed upon moving.
+    //   specified tab. If the tab index is past the last tab, then a new tab
+    //   will be created for the pane, unless it's the only pane of its tab (see
+    //   _MovePaneToNewTab). If a pane that's the last remaining pane on a tab is
+    //   moved to another tab, its tab will be closed upon moving.
     // - No move will occur if the tabIdx is the same as the current tab, or if
     //   the specified tab is not a host of terminals (such as the settings tab).
     // - If the Window is specified, the pane will instead be detached and moved
@@ -2669,18 +2670,132 @@ namespace winrt::TerminalApp::implementation
         }
         else
         {
-            auto pane = focusedTab->DetachPane();
-            _CreateNewTabFromPane(pane);
-            if (auto autoPeer = Automation::Peers::FrameworkElementAutomationPeer::FromElement(*this))
-            {
-                autoPeer.RaiseNotificationEvent(Automation::Peers::AutomationNotificationKind::ActionCompleted,
-                                                Automation::Peers::AutomationNotificationProcessing::ImportantMostRecent,
-                                                RS_(L"TerminalPage_PaneMovedAnnouncement_NewTab"),
-                                                L"TerminalPageMovePaneToNewTab" /* unique name for this notification category */);
-            }
+            return _MovePaneToNewTab(focusedTab, focusedTab->GetActivePane());
         }
 
         return true;
+    }
+
+    // Method Description:
+    // - Moves the given pane (and its children, if it has any) out of the
+    //   given tab, into a new tab at the given position. The panes are moved,
+    //   not recreated, so whatever runs in them keeps running, and the splits
+    //   inside of a moved parent pane are kept as they are.
+    // - The only pane of a tab is left where it is: it already is a tab.
+    // Arguments:
+    // - tab: The tab that the pane is in.
+    // - pane: The pane to move.
+    // - insertPosition: Where to insert the new tab in the tab row. -1 puts
+    //   it where new tabs go (see _InitializeTab).
+    // Return Value:
+    // - true if the pane was moved.
+    bool TerminalPage::_MovePaneToNewTab(const winrt::com_ptr<Tab>& tab, const std::shared_ptr<Pane>& pane, const uint32_t insertPosition)
+    {
+        if (!tab || !pane || !_GetTabIndex(*tab) || *tab == _settingsTab || pane == tab->GetRootPane())
+        {
+            return false;
+        }
+
+        _ExitZoom(tab);
+        auto detached{ tab->DetachPane(pane) };
+        if (!detached)
+        {
+            return false;
+        }
+        _CreateNewTabFromPane(std::move(detached), insertPosition);
+
+        if (auto autoPeer = Automation::Peers::FrameworkElementAutomationPeer::FromElement(*this))
+        {
+            autoPeer.RaiseNotificationEvent(Automation::Peers::AutomationNotificationKind::ActionCompleted,
+                                            Automation::Peers::AutomationNotificationProcessing::ImportantMostRecent,
+                                            RS_(L"TerminalPage_PaneMovedAnnouncement_NewTab"),
+                                            L"TerminalPageMovePaneToNewTab" /* unique name for this notification category */);
+        }
+        return true;
+    }
+
+    // Method Description:
+    // - Moves the given pane (and its children) of the source tab into the
+    //   target tab, as `where` says (see _AttachPaneTree). Moving the only
+    //   pane of a tab merges the two tabs, which closes the source tab.
+    // Return Value:
+    // - true if the pane was moved.
+    bool TerminalPage::_MovePaneToTab(const winrt::com_ptr<Tab>& source,
+                                      const std::shared_ptr<Pane>& pane,
+                                      const winrt::com_ptr<Tab>& target,
+                                      const PaneAttachTarget& where)
+    {
+        if (!source || !pane || !target || source == target ||
+            !_GetTabIndex(*source) || !_GetTabIndex(*target) ||
+            *source == _settingsTab || *target == _settingsTab)
+        {
+            return false;
+        }
+
+        if (pane == source->GetRootPane())
+        {
+            return _MergeTab(source, target, where);
+        }
+
+        _ExitZoom(source);
+        auto detached{ source->DetachPane(pane) };
+        if (!detached)
+        {
+            return false;
+        }
+        _AttachPaneTree(target, std::move(detached), where);
+
+        if (auto autoPeer = Automation::Peers::FrameworkElementAutomationPeer::FromElement(*this))
+        {
+            autoPeer.RaiseNotificationEvent(Automation::Peers::AutomationNotificationKind::ActionCompleted,
+                                            Automation::Peers::AutomationNotificationProcessing::ImportantMostRecent,
+                                            RS_fmt(L"TerminalPage_PaneMovedAnnouncement_ExistingTab", target->Title()),
+                                            L"TerminalPageMovePaneToExistingTab" /* unique name for this notification category */);
+        }
+        return true;
+    }
+
+    // Method Description:
+    // - Moves the given pane (and its children) of the given tab to an edge of
+    //   that same tab: the pane becomes one half of a new outermost split, and
+    //   all of the other panes of the tab go into the other half.
+    // Arguments:
+    // - direction: The edge to move the pane to. Automatic isn't an edge.
+    // Return Value:
+    // - true if the pane was moved.
+    bool TerminalPage::_MovePaneToEdge(const winrt::com_ptr<Tab>& tab, const std::shared_ptr<Pane>& pane, const SplitDirection direction)
+    {
+        if (!tab || !pane || !_GetTabIndex(*tab) || *tab == _settingsTab ||
+            pane == tab->GetRootPane() || direction == SplitDirection::Automatic)
+        {
+            return false;
+        }
+
+        _ExitZoom(tab);
+        auto detached{ tab->DetachPane(pane) };
+        if (!detached)
+        {
+            return false;
+        }
+        _AttachPaneTree(tab, std::move(detached), PaneAttachTarget{ direction, true });
+        return true;
+    }
+
+    // Method Description:
+    // - Unzooms the given tab, so that all of its panes are in its tree of
+    //   panes again. Like _UnZoomIfNeeded, but for any of our tabs.
+    void TerminalPage::_ExitZoom(const winrt::com_ptr<Tab>& tab)
+    {
+        if (tab->IsZoomed())
+        {
+            if (*tab == _GetFocusedTab())
+            {
+                // Remove the content from the tab first, so Pane::Restore can
+                // re-attach the zoomed pane to the tree w/in the tab.
+                _tabContent.Children().Clear();
+            }
+            tab->ExitZoom();
+        }
     }
 
     // Detach a tree of panes from this terminal. Helper used for moving panes
@@ -5324,6 +5439,22 @@ namespace winrt::TerminalApp::implementation
             // will eat focus.
             _paneResources.broadcastBorderBrush = SolidColorBrush{ Colors::Black() };
         }
+
+        const auto dragHandleBrushKey = winrt::box_value(L"PaneDragHandleBrush");
+        if (res.HasKey(dragHandleBrushKey))
+        {
+            // MAKE SURE TO USE ThemeLookup
+            auto obj = ThemeLookup(res, requestedTheme, dragHandleBrushKey);
+            _paneResources.dragHandleBrush = obj.try_as<winrt::Windows::UI::Xaml::Media::SolidColorBrush>();
+        }
+        else
+        {
+            _paneResources.dragHandleBrush = SolidColorBrush{ Colors::Gray() };
+        }
+
+        // Panes are dragged around by their grab handle, so they only show one
+        // while that's possible.
+        _paneResources.paneDragEnabled = _tabDragDropEnabled();
     }
 
     void TerminalPage::_adjustProcessPriority() const
@@ -5718,6 +5849,8 @@ namespace winrt::TerminalApp::implementation
             makeMenuItem(RS_(L"SwapPaneText"), L"\xF1CB", swapPaneMenu, menu);
 
             makeItem(RS_(L"TogglePaneZoomText"), L"\xE8A3", ActionAndArgs{ ShortcutAction::TogglePaneZoom, nullptr }, menu);
+            // Any tab index past the last tab moves the pane into a new tab.
+            makeItem(RS_(L"MovePaneToNewTabText"), L"\xE8A7", ActionAndArgs{ ShortcutAction::MovePane, MovePaneArgs{ UINT32_MAX, L"" } }, menu);
             makeItem(RS_(L"CloseOtherPanesText"), L"\xE89F", ActionAndArgs{ ShortcutAction::CloseOtherPanes, nullptr }, menu);
             makeItem(RS_(L"PaneClose"), L"\xE89F", ActionAndArgs{ ShortcutAction::ClosePane, nullptr }, menu);
         }
@@ -6068,6 +6201,20 @@ namespace winrt::TerminalApp::implementation
     void TerminalPage::_onTabStripDragOver(const winrt::Windows::Foundation::IInspectable& /*sender*/,
                                            const winrt::Windows::UI::Xaml::DragEventArgs& e)
     {
+        // A pane that's dragged by its grab handle onto the tab row is moved
+        // into a new tab there, unless it's the only pane of its tab. Over the
+        // middle of the header of a tab, _onTabItemDragOver had its say first.
+        if (const auto [source, pane] = _DraggedPane(e.DataView()); pane)
+        {
+            if (!e.Handled())
+            {
+                const auto movable{ pane != source->GetRootPane() };
+                e.AcceptedOperation(movable ? DataPackageOperation::Move : DataPackageOperation::None);
+                e.DragUIOverride().Caption(movable ? RS_(L"MovePaneToNewTabText") : winrt::hstring{});
+            }
+            return;
+        }
+
         // We must mark that we can accept the drag/drop. The system will never
         // call TabStripDrop on us if we don't indicate that we're willing.
         const auto& props{ e.DataView().Properties() };
@@ -6091,6 +6238,19 @@ namespace winrt::TerminalApp::implementation
     void TerminalPage::_onTabStripDrop(winrt::Windows::Foundation::IInspectable /*sender*/,
                                        winrt::Windows::UI::Xaml::DragEventArgs e)
     {
+        // Our own pane, dragged by its grab handle, goes into a new tab at the
+        // drop position once the drag is completed (see _StartPaneDrag).
+        if (const auto [source, pane] = _DraggedPane(e.DataView()); pane)
+        {
+            if (!e.Handled() && pane != source->GetRootPane())
+            {
+                const auto index{ _TabStripDropIndex(e) };
+                _paneDrag->drop = PaneDragState::Drop{ nullptr, {}, index < 0 ? _tabs.Size() : gsl::narrow_cast<uint32_t>(index) };
+                e.AcceptedOperation(DataPackageOperation::Move);
+            }
+            return;
+        }
+
         // Get the PID and make sure it is the same as ours.
         if (const auto& pidObj{ e.DataView().Properties().TryLookup(L"pid") })
         {
@@ -6116,27 +6276,8 @@ namespace winrt::TerminalApp::implementation
         const uint64_t src{ winrt::unbox_value<uint64_t>(windowIdObj) };
 
         // Figure out where in the tab strip we're dropping this tab. Add that
-        // index to the request. This is largely taken from the WinUI sample
-        // app.
-
-        // First we need to get the position in the List to drop to
-        auto index = -1;
-
-        // Determine which items in the list our pointer is between.
-        for (auto i = 0u; i < _tabView.TabItems().Size(); i++)
-        {
-            if (const auto& item{ _tabView.ContainerFromIndex(i).try_as<winrt::MUX::Controls::TabViewItem>() })
-            {
-                const auto posX{ e.GetPosition(item).X }; // The point of the drop, relative to the tab
-                const auto itemWidth{ item.ActualWidth() }; // The right of the tab
-                // If the drag point is on the left half of the tab, then insert here.
-                if (posX < itemWidth / 2)
-                {
-                    index = i;
-                    break;
-                }
-            }
-        }
+        // index to the request.
+        const auto index{ _TabStripDropIndex(e) };
 
         // `this` is safe to use
         const auto request = winrt::make_self<RequestReceiveContentArgs>(src, _WindowProperties.WindowId(), index);
@@ -6386,9 +6527,10 @@ namespace winrt::TerminalApp::implementation
             return;
         }
 
-        // If the drag of our own tab is cancelled, we'll go back to the tab
-        // that was selected before (see _TabDragCompleted).
-        if (_rearranging && !_paneDrop.selectedBeforeSpringLoad)
+        // If the drag of our own tab or pane is cancelled, we'll go back to the
+        // tab that was selected before (see _TabDragCompleted and
+        // _StartPaneDrag).
+        if ((_rearranging || _paneDrag.has_value()) && !_paneDrop.selectedBeforeSpringLoad)
         {
             _paneDrop.selectedBeforeSpringLoad = _GetFocusedTab();
         }
@@ -6415,6 +6557,30 @@ namespace winrt::TerminalApp::implementation
     //   reorders the tabs.
     void TerminalPage::_onTabItemDragOver(const IInspectable& sender, const WUX::DragEventArgs& e)
     {
+        // The same goes for our own pane that's dragged by its grab handle,
+        // except that dropping it onto its own tab does nothing.
+        if (const auto [source, pane] = _DraggedPane(e.DataView()); pane)
+        {
+            const auto paneItem{ sender.try_as<WUX::FrameworkElement>() };
+            const auto tab{ _GetTabByTabViewItem(sender) };
+            const auto target{ tab && tab != _settingsTab ? _GetTabImpl(tab) : nullptr };
+            if (!paneItem || !target || !_IsInHeaderMergeZone(e.GetPosition(paneItem).X, paneItem.ActualWidth()))
+            {
+                // Left to _onTabStripDragOver.
+                _StopSpringLoad();
+                e.DragUIOverride().Caption(L"");
+                return;
+            }
+
+            const auto movable{ target != source };
+            e.AcceptedOperation(movable ? DataPackageOperation::Move : DataPackageOperation::None);
+            e.DragUIOverride().Caption(movable ? RS_(L"DragMergeTabCaption") : winrt::hstring{});
+            e.Handled(true);
+            // Hovering over the header of its own tab still goes back to it.
+            _StartSpringLoad(target);
+            return;
+        }
+
         const auto src{ _tabDragDropEnabled() ? _PaneDragSourceWindow(e.DataView()) : std::nullopt };
         const auto item{ sender.try_as<WUX::FrameworkElement>() };
         if (!src || !item)
@@ -6445,6 +6611,34 @@ namespace winrt::TerminalApp::implementation
     {
         _StopSpringLoad();
 
+        // Our own pane, dragged by its grab handle, is moved into the tab once
+        // the drag is completed (see _StartPaneDrag).
+        if (const auto [source, pane] = _DraggedPane(e.DataView()); pane)
+        {
+            const auto paneItem{ sender.try_as<WUX::FrameworkElement>() };
+            const auto tab{ _GetTabByTabViewItem(sender) };
+            const auto target{ tab && tab != _settingsTab ? _GetTabImpl(tab) : nullptr };
+            if (!paneItem || !target || !_IsInHeaderMergeZone(e.GetPosition(paneItem).X, paneItem.ActualWidth()))
+            {
+                // Left to _onTabStripDrop.
+                return;
+            }
+
+            // Handling the drop keeps the tab row from also moving the pane
+            // into a new tab.
+            e.Handled(true);
+            if (target != source)
+            {
+                _paneDrag->drop = PaneDragState::Drop{ target, {}, 0 };
+                e.AcceptedOperation(DataPackageOperation::Move);
+            }
+            else
+            {
+                e.AcceptedOperation(DataPackageOperation::None);
+            }
+            return;
+        }
+
         const auto src{ _tabDragDropEnabled() ? _PaneDragSourceWindow(e.DataView()) : std::nullopt };
         const auto item{ sender.try_as<WUX::FrameworkElement>() };
         if (!src || !item)
@@ -6472,6 +6666,28 @@ namespace winrt::TerminalApp::implementation
     // - Everything but our tabs (like files or text) is left to the content.
     void TerminalPage::_onTabContentDragOver(const IInspectable& /*sender*/, const WUX::DragEventArgs& e)
     {
+        // Our own pane, dragged by its grab handle, is moved like that too.
+        // Within its own tab it can only go next to all of the other panes.
+        if (const auto [source, pane] = _DraggedPane(e.DataView()); pane)
+        {
+            const winrt::Windows::Foundation::Size size{ static_cast<float>(_tabContent.ActualWidth()), static_cast<float>(_tabContent.ActualHeight()) };
+            const auto where{ _PaneAttachTargetFromPoint(e.GetPosition(_tabContent), size) };
+            if (const auto target{ _PaneDragContentTarget(source, pane, where) })
+            {
+                e.AcceptedOperation(DataPackageOperation::Move);
+                e.DragUIOverride().Caption(target == source ? RS_(L"DragMovePaneCaption") : RS_(L"DragMergeTabCaption"));
+                _ShowPaneDropPreview(target, where);
+            }
+            else
+            {
+                e.AcceptedOperation(DataPackageOperation::None);
+                e.DragUIOverride().Caption(L"");
+                _HidePaneDropPreview();
+            }
+            e.Handled(true);
+            return;
+        }
+
         const auto src{ _tabDragDropEnabled() ? _PaneDragSourceWindow(e.DataView()) : std::nullopt };
         if (!src)
         {
@@ -6505,6 +6721,25 @@ namespace winrt::TerminalApp::implementation
     void TerminalPage::_onTabContentDrop(const IInspectable& /*sender*/, const WUX::DragEventArgs& e)
     {
         _HidePaneDropPreview();
+
+        // Our own pane, dragged by its grab handle, is moved once the drag is
+        // completed (see _StartPaneDrag).
+        if (const auto [source, pane] = _DraggedPane(e.DataView()); pane)
+        {
+            const winrt::Windows::Foundation::Size size{ static_cast<float>(_tabContent.ActualWidth()), static_cast<float>(_tabContent.ActualHeight()) };
+            const auto where{ _PaneAttachTargetFromPoint(e.GetPosition(_tabContent), size) };
+            if (const auto target{ _PaneDragContentTarget(source, pane, where) })
+            {
+                _paneDrag->drop = PaneDragState::Drop{ target, where, 0 };
+                e.AcceptedOperation(DataPackageOperation::Move);
+            }
+            else
+            {
+                e.AcceptedOperation(DataPackageOperation::None);
+            }
+            e.Handled(true);
+            return;
+        }
 
         const auto src{ _tabDragDropEnabled() ? _PaneDragSourceWindow(e.DataView()) : std::nullopt };
         if (!src)
@@ -6569,6 +6804,176 @@ namespace winrt::TerminalApp::implementation
     }
 
     // Method Description:
+    // - Returns where in the tab strip something is dropped: the index of the
+    //   first tab whose left half is right of the drop, or -1 if there's none.
+    //   This is largely taken from the WinUI sample app.
+    int TerminalPage::_TabStripDropIndex(const winrt::Windows::UI::Xaml::DragEventArgs& e)
+    {
+        // Determine which items in the list our pointer is between.
+        for (auto i = 0u; i < _tabView.TabItems().Size(); i++)
+        {
+            if (const auto& item{ _tabView.ContainerFromIndex(i).try_as<winrt::MUX::Controls::TabViewItem>() })
+            {
+                const auto posX{ e.GetPosition(item).X }; // The point of the drop, relative to the tab
+                const auto itemWidth{ item.ActualWidth() }; // The right of the tab
+                // If the drag point is on the left half of the tab, then insert here.
+                if (posX < itemWidth / 2)
+                {
+                    return gsl::narrow_cast<int>(i);
+                }
+            }
+        }
+        return -1;
+    }
+
+    // Method Description:
+    // - Drags the given pane of the given tab around, from the grab handle of
+    //   the pane (see Pane::DragHandleDragged). Where it's dropped says where
+    //   it goes: into a new tab when it's dropped onto the tab row, into
+    //   another tab when it's dropped onto that one, and next to all of the
+    //   other panes of its own tab when it's dropped near an edge of it.
+    // - Nothing changes until the drag is completed, so a drag that's
+    //   cancelled or that ends anywhere else leaves the pane where it is.
+    //   Panes never leave the window this way.
+    safe_void_coroutine TerminalPage::_StartPaneDrag(winrt::com_ptr<Tab> tab,
+                                                     std::shared_ptr<Pane> pane,
+                                                     WUX::UIElement handle,
+                                                     winrt::Windows::UI::Input::PointerPoint point)
+    {
+        if (!_tabDragDropEnabled() || _paneDrag || _rearranging ||
+            !tab || !pane || !handle || !point || !pane->Id() || !_GetTabIndex(*tab))
+        {
+            co_return;
+        }
+
+        const auto paneId{ pane->Id().value() };
+        _paneDrag = PaneDragState{ make_weak(tab), paneId, std::nullopt };
+        _paneDrop.selectedBeforeSpringLoad = nullptr;
+
+        // Like _onTabDragStarting, put our window ID and our PID into the
+        // DataPackage, along with the ID of the pane, so that the drop targets
+        // can tell that it's this drag (see _DraggedPane). These are other keys
+        // than the ones of a dragged tab, so that it isn't mistaken for one.
+        const auto windowId{ _WindowProperties.WindowId() };
+        auto dragStartingRevoker = handle.DragStarting(winrt::auto_revoke, [windowId, paneId](auto&&, const WUX::DragStartingEventArgs& e) {
+            const auto props{ e.Data().Properties() };
+            props.Insert(L"paneWindowId", winrt::box_value(windowId));
+            props.Insert(L"paneId", winrt::box_value(paneId));
+            props.Insert(L"pid", winrt::box_value<uint32_t>(GetCurrentProcessId()));
+            e.Data().RequestedOperation(DataPackageOperation::Move);
+            e.AllowedOperations(DataPackageOperation::Move);
+        });
+
+        const auto weakThis{ get_weak() };
+        const auto dispatcher{ Dispatcher() };
+        auto operation{ DataPackageOperation::None };
+        try
+        {
+            operation = co_await handle.StartDragAsync(point);
+        }
+        CATCH_LOG();
+
+        // Let the drop target finish up the drop before we move anything.
+        co_await wil::resume_foreground(dispatcher);
+        const auto strongThis{ weakThis.get() };
+        if (!strongThis)
+        {
+            co_return;
+        }
+
+        _StopSpringLoad();
+        _HidePaneDropPreview();
+        const auto drag{ std::exchange(_paneDrag, std::nullopt) };
+        const auto selectedBefore{ std::exchange(_paneDrop.selectedBeforeSpringLoad, nullptr) };
+
+        auto moved{ false };
+        if (drag && drag->drop && operation == DataPackageOperation::Move)
+        {
+            // Pane IDs stay the same while panes come and go around them, so
+            // this is still the pane that was dragged.
+            const auto source{ drag->source.get() };
+            const auto rootPane{ source ? source->GetRootPane() : nullptr };
+            if (const auto draggedPane{ rootPane ? rootPane->FindPane(drag->paneId) : nullptr })
+            {
+                const auto& drop{ *drag->drop };
+                if (!drop.target)
+                {
+                    moved = _MovePaneToNewTab(source, draggedPane, std::min(drop.newTabIndex, _tabs.Size()));
+                }
+                else if (drop.target == source)
+                {
+                    moved = _MovePaneToEdge(source, draggedPane, drop.where.direction);
+                }
+                else
+                {
+                    moved = _MovePaneToTab(source, draggedPane, drop.target, drop.where);
+                }
+            }
+        }
+
+        // Hovering over the header of another tab selected it. If the pane
+        // didn't go anywhere, go back to the tab that was selected before.
+        if (!moved && selectedBefore && _GetTabIndex(selectedBefore))
+        {
+            _tabView.SelectedItem(selectedBefore.TabViewItem());
+        }
+    }
+
+    // Method Description:
+    // - Returns the pane that's being dragged by its grab handle and the tab
+    //   it's in, if the dragged data is that pane (see _StartPaneDrag). Only
+    //   the drag that this window started counts, so panes of other windows
+    //   and processes are ignored, as is everything else.
+    std::pair<winrt::com_ptr<Tab>, std::shared_ptr<Pane>> TerminalPage::_DraggedPane(const DataPackageView& data)
+    {
+        if (!_paneDrag || !_tabDragDropEnabled())
+        {
+            return {};
+        }
+
+        const auto props{ data.Properties() };
+        const auto windowId{ props.TryLookup(L"paneWindowId").try_as<winrt::Windows::Foundation::IReference<uint64_t>>() };
+        const auto paneId{ props.TryLookup(L"paneId").try_as<winrt::Windows::Foundation::IReference<uint32_t>>() };
+        if (!windowId || !paneId ||
+            windowId.Value() != _WindowProperties.WindowId() ||
+            paneId.Value() != _paneDrag->paneId ||
+            winrt::unbox_value_or<uint32_t>(props.TryLookup(L"pid"), 0u) != GetCurrentProcessId())
+        {
+            return {};
+        }
+
+        const auto source{ _paneDrag->source.get() };
+        const auto rootPane{ source && _GetTabIndex(*source) ? source->GetRootPane() : nullptr };
+        auto pane{ rootPane ? rootPane->FindPane(_paneDrag->paneId) : nullptr };
+        if (!pane)
+        {
+            return {};
+        }
+        return { source, std::move(pane) };
+    }
+
+    // Method Description:
+    // - Returns the tab that the dragged pane of the source tab goes into, when
+    //   it's dropped onto the content of the selected tab at `where`: another
+    //   tab takes it anywhere, while within its own tab it can only go next
+    //   to all of the other panes (an edge), and only if there are any.
+    winrt::com_ptr<Tab> TerminalPage::_PaneDragContentTarget(const winrt::com_ptr<Tab>& source, const std::shared_ptr<Pane>& pane, const PaneAttachTarget& where)
+    {
+        const auto focusedTab{ _GetFocusedTab() };
+        if (!focusedTab || focusedTab == _settingsTab)
+        {
+            return nullptr;
+        }
+
+        auto target{ _GetTabImpl(focusedTab) };
+        if (target == source && (!where.atRoot || pane == source->GetRootPane()))
+        {
+            return nullptr;
+        }
+        return target;
+    }
+
+    // Method Description:
     // - Merges the source tab into the target tab: the panes of the source are
     //   moved (not recreated, so whatever runs in them keeps running) into the
     //   target as `where` says, and the source tab is closed.
@@ -6587,15 +6992,7 @@ namespace winrt::TerminalApp::implementation
         const auto targetTitle{ target->Title() };
 
         // Unzoom first, so that all of the panes are moved and shown.
-        if (source->IsZoomed())
-        {
-            if (*source == _GetFocusedTab())
-            {
-                // Like _UnZoomIfNeeded.
-                _tabContent.Children().Clear();
-            }
-            source->ExitZoom();
-        }
+        _ExitZoom(source);
 
         // This closes the source tab.
         auto tree{ source->DetachRoot() };

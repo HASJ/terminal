@@ -370,6 +370,25 @@ namespace winrt::TerminalApp::implementation
             winrt::TerminalApp::Tab selectedBeforeSpringLoad{ nullptr };
         } _paneDrop;
 
+        // State for dragging a pane by its grab handle, while the drag runs.
+        // The pane only moves once the drag is completed.
+        struct PaneDragState
+        {
+            // Where a dragged pane was dropped.
+            struct Drop
+            {
+                // Null to move the pane into a new tab at newTabIndex.
+                winrt::com_ptr<winrt::TerminalApp::implementation::Tab> target;
+                PaneAttachTarget where;
+                uint32_t newTabIndex{ 0 };
+            };
+            winrt::weak_ref<winrt::TerminalApp::implementation::Tab> source;
+            // Pane ids are only unique within a tab, so this goes with source.
+            uint32_t paneId{ 0 };
+            std::optional<Drop> drop;
+        };
+        std::optional<PaneDragState> _paneDrag;
+
         safe_void_coroutine _NewTerminalByDrop(const Windows::Foundation::IInspectable&, winrt::Windows::UI::Xaml::DragEventArgs e);
 
         __declspec(noinline) CommandPalette _loadCommandPaletteSlowPath();
@@ -447,6 +466,10 @@ namespace winrt::TerminalApp::implementation
         bool _MoveFocus(const Microsoft::Terminal::Settings::Model::FocusDirection& direction);
         bool _SwapPane(const Microsoft::Terminal::Settings::Model::FocusDirection& direction);
         bool _MovePane(const Microsoft::Terminal::Settings::Model::MovePaneArgs args);
+        bool _MovePaneToNewTab(const winrt::com_ptr<Tab>& tab, const std::shared_ptr<Pane>& pane, const uint32_t insertPosition = -1);
+        bool _MovePaneToTab(const winrt::com_ptr<Tab>& source, const std::shared_ptr<Pane>& pane, const winrt::com_ptr<Tab>& target, const PaneAttachTarget& where);
+        bool _MovePaneToEdge(const winrt::com_ptr<Tab>& tab, const std::shared_ptr<Pane>& pane, const Microsoft::Terminal::Settings::Model::SplitDirection direction);
+        void _ExitZoom(const winrt::com_ptr<Tab>& tab);
         bool _MoveTab(winrt::com_ptr<Tab> tab, const Microsoft::Terminal::Settings::Model::MoveTabArgs args);
 
         std::shared_ptr<ThrottledFunc<>> _adjustProcessPriorityThrottled;
@@ -656,6 +679,11 @@ namespace winrt::TerminalApp::implementation
         void _StartSpringLoad(const winrt::com_ptr<Tab>& tab);
         void _StopSpringLoad();
         void _SpringLoadTimerTick(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::Foundation::IInspectable& e);
+        int _TabStripDropIndex(const winrt::Windows::UI::Xaml::DragEventArgs& e);
+
+        safe_void_coroutine _StartPaneDrag(winrt::com_ptr<Tab> tab, std::shared_ptr<Pane> pane, winrt::Windows::UI::Xaml::UIElement handle, winrt::Windows::UI::Input::PointerPoint point);
+        std::pair<winrt::com_ptr<Tab>, std::shared_ptr<Pane>> _DraggedPane(const winrt::Windows::ApplicationModel::DataTransfer::DataPackageView& data);
+        winrt::com_ptr<Tab> _PaneDragContentTarget(const winrt::com_ptr<Tab>& source, const std::shared_ptr<Pane>& pane, const PaneAttachTarget& where);
 
         void _DetachPaneFromWindow(std::shared_ptr<Pane> pane);
         void _DetachTabFromWindow(const winrt::com_ptr<Tab>& tabImpl);

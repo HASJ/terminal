@@ -738,6 +738,31 @@ namespace winrt::TerminalApp::implementation
     }
 
     // Method Description:
+    // - Removes the given pane (and its children, if it has any) from this
+    //   tab, like DetachPane() does it for the active pane. The pane becomes
+    //   our active pane first, so it's the one that's focused in the removed
+    //   tree, and one of the remaining panes is focused afterwards.
+    // Arguments:
+    // - pane: The pane to remove. If it's our root pane, this tab is closed.
+    // Return Value:
+    // - The removed pane, or null if the pane isn't one of ours.
+    std::shared_ptr<Pane> Tab::DetachPane(const std::shared_ptr<Pane>& pane)
+    {
+        ASSERT_UI_THREAD();
+
+        if (!pane || !_rootPane || (pane != _rootPane && !_rootPane->_HasChild(pane)))
+        {
+            return nullptr;
+        }
+
+        if (pane != _activePane)
+        {
+            _UpdateActivePane(pane);
+        }
+        return DetachPane();
+    }
+
+    // Method Description:
     // - Closes this tab and returns the root pane to be used elsewhere.
     // Arguments:
     // - <none>
@@ -1544,12 +1569,21 @@ namespace winrt::TerminalApp::implementation
             }
         });
 
+        // Pass a drag of the pane's grab handle on to the page, which drags the
+        // pane around.
+        auto dragHandleDraggedToken = pane->DragHandleDragged([weakThis](std::shared_ptr<Pane> sender, WUX::UIElement handle, winrt::Windows::UI::Input::PointerPoint point) {
+            if (auto tab{ weakThis.get() })
+            {
+                tab->PaneDragRequested.raise(sender, handle, point);
+            }
+        });
+
         // box the event token so that we can give a reference to it in the
         // event handler.
         auto detachedToken = std::make_shared<winrt::event_token>();
         // Add a Detached event handler to the Pane to clean up tab state
         // and other event handlers when a pane is removed from this tab.
-        *detachedToken = pane->Detached([weakThis, weakPane, gotFocusToken, lostFocusToken, closedToken, detachedToken](std::shared_ptr<Pane> /*sender*/) {
+        *detachedToken = pane->Detached([weakThis, weakPane, gotFocusToken, lostFocusToken, closedToken, dragHandleDraggedToken, detachedToken](std::shared_ptr<Pane> /*sender*/) {
             // Make sure we do this at most once
             if (auto pane{ weakPane.lock() })
             {
@@ -1557,6 +1591,7 @@ namespace winrt::TerminalApp::implementation
                 pane->GotFocus(gotFocusToken);
                 pane->LostFocus(lostFocusToken);
                 pane->Closed(closedToken);
+                pane->DragHandleDragged(dragHandleDraggedToken);
 
                 if (auto tab{ weakThis.get() })
                 {

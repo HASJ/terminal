@@ -33,6 +33,7 @@ namespace winrt::TerminalApp::implementation
 
         std::shared_ptr<Pane> DetachRoot();
         std::shared_ptr<Pane> DetachPane();
+        std::shared_ptr<Pane> DetachPane(const std::shared_ptr<Pane>& pane);
         void AttachPane(std::shared_ptr<Pane> pane);
         void AttachPaneTree(std::shared_ptr<Pane> tree, const PaneAttachTarget& target);
 
@@ -124,6 +125,8 @@ namespace winrt::TerminalApp::implementation
         til::typed_event<TerminalApp::Tab, IInspectable> ActivePaneChanged;
         til::event<winrt::delegate<>> TabRaiseVisualBell;
         til::event<winrt::delegate<winrt::hstring /*title*/, winrt::hstring /*body*/, winrt::TerminalApp::IPaneContent /*content*/>> TabToastNotificationRequested;
+        // The grab handle of one of our panes was dragged (see Pane::DragHandleDragged).
+        til::event<Pane::DragHandleDraggedArgs> PaneDragRequested;
         til::typed_event<IInspectable, IInspectable> TaskbarProgressChanged;
 
         // The TabViewIndex is the index this Tab object resides in TerminalPage's _tabs vector.

@@ -195,6 +195,10 @@
 
                             <SolidColorBrush x:Key="BroadcastPaneBorderColor"
                                              Color="{StaticResource SystemAccentColorDark2}" />
+
+                            <!--  The grab handle that drags a pane around. Panes draw it translucent.  -->
+                            <SolidColorBrush x:Key="PaneDragHandleBrush"
+                                             Color="#ffffff" />
                         </ResourceDictionary>
 
                         <ResourceDictionary x:Key="Light">
@@ -214,6 +218,9 @@
 
                             <SolidColorBrush x:Key="BroadcastPaneBorderColor"
                                              Color="{StaticResource SystemAccentColorLight2}" />
+
+                            <SolidColorBrush x:Key="PaneDragHandleBrush"
+                                             Color="#000000" />
                         </ResourceDictionary>
 
                         <ResourceDictionary x:Key="HighContrast">
@@ -237,6 +244,9 @@
 
                             <SolidColorBrush x:Key="BroadcastPaneBorderColor"
                                              Color="{StaticResource SystemColorHighlightColor}" />
+
+                            <SolidColorBrush x:Key="PaneDragHandleBrush"
+                                             Color="{StaticResource SystemColorWindowTextColor}" />
                         </ResourceDictionary>
 
                     </ResourceDictionary.ThemeDictionaries>

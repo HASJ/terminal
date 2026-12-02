@@ -20,6 +20,19 @@ static const int CombinedPaneBorderSize = 2 * PaneBorderSize;
 // The size, in DIPs, of the area around the boundary between two panes that
 // can be dragged to resize them.
 static const double PaneSplitterSize = 8;
+// The size, in DIPs, of the grab handle at the top of a pane that drags the
+// pane around. Its height matches the padding that terminals have by default.
+static const double PaneDragHandleWidth = 40;
+static const double PaneDragHandleHeight = 8;
+// The size, in DIPs, of the pill that's drawn in the middle of the grab handle.
+static const double PaneDragHandlePillWidth = 32;
+static const double PaneDragHandlePillHeight = 4;
+// How far, in DIPs, the pointer has to move on the grab handle before it starts
+// dragging the pane, instead of being a click.
+static const float PaneDragHandleThreshold = 4;
+// How opaque the pill is normally, and while the pointer is over it.
+static const double PaneDragHandleIdleOpacity = 0.3;
+static const double PaneDragHandleHoverOpacity = 0.7;
 
 // WARNING: Don't do this! This won't work
 //   Duration duration{ std::chrono::milliseconds{ 200 } };
@@ -517,6 +530,193 @@ void Pane::_SplitterUnloadedHandler(const winrt::Windows::Foundation::IInspectab
 {
     _splitterDragPointerId.reset();
     _SetSplitterCursor(false);
+}
+
+// Method Description:
+// - Makes sure that a leaf pane with siblings has a grab handle in its _root,
+//   on top of the middle of the padding at the top of its content, and that
+//   other panes have none. A zoomed pane has no siblings on screen, so it has
+//   no handle either, and no pane has one while panes can't be dragged around
+//   (see PaneResources::paneDragEnabled).
+// - This has to be called after our borders, our split state, our zoom state or
+//   our resources changed. A Grid::Children().Clear() removes the handle as
+//   well, so it's added back here.
+void Pane::_UpdateDragHandle()
+{
+    const auto show = _IsLeaf() && _borders != Borders::None && !_zoomed && _themeResources.paneDragEnabled;
+    if (!show && !_dragHandle)
+    {
+        return;
+    }
+
+    auto children = _root.Children();
+    uint32_t index{ 0 };
+    const auto attached = _dragHandle && children.IndexOf(_dragHandle, index);
+
+    if (!show)
+    {
+        if (attached)
+        {
+            children.RemoveAt(index);
+        }
+        _dragHandlePointerId.reset();
+        return;
+    }
+
+    if (!_dragHandle)
+    {
+        _dragHandlePill = Controls::Border{};
+        _dragHandlePill.Width(PaneDragHandlePillWidth);
+        _dragHandlePill.Height(PaneDragHandlePillHeight);
+        _dragHandlePill.CornerRadius(CornerRadiusHelper::FromUniformRadius(PaneDragHandlePillHeight / 2));
+        _dragHandlePill.HorizontalAlignment(HorizontalAlignment::Center);
+        _dragHandlePill.VerticalAlignment(VerticalAlignment::Center);
+        _dragHandlePill.Opacity(PaneDragHandleIdleOpacity);
+
+        _dragHandle = Controls::Border{};
+        // An element without a background doesn't receive pointer input, so
+        // give the area around the pill a transparent one.
+        _dragHandle.Background(Media::SolidColorBrush{ winrt::Windows::UI::Colors::Transparent() });
+        _dragHandle.Width(PaneDragHandleWidth);
+        _dragHandle.HorizontalAlignment(HorizontalAlignment::Center);
+        _dragHandle.VerticalAlignment(VerticalAlignment::Top);
+        _dragHandle.Child(_dragHandlePill);
+
+        _dragHandlePointerEnteredRevoker = _dragHandle.PointerEntered(winrt::auto_revoke, { this, &Pane::_DragHandlePointerEnteredHandler });
+        _dragHandlePointerExitedRevoker = _dragHandle.PointerExited(winrt::auto_revoke, { this, &Pane::_DragHandlePointerExitedHandler });
+        _dragHandlePointerPressedRevoker = _dragHandle.PointerPressed(winrt::auto_revoke, { this, &Pane::_DragHandlePointerPressedHandler });
+        _dragHandlePointerMovedRevoker = _dragHandle.PointerMoved(winrt::auto_revoke, { this, &Pane::_DragHandlePointerMovedHandler });
+        _dragHandlePointerReleasedRevoker = _dragHandle.PointerReleased(winrt::auto_revoke, { this, &Pane::_DragHandlePointerReleasedHandler });
+        _dragHandlePointerCanceledRevoker = _dragHandle.PointerCanceled(winrt::auto_revoke, { this, &Pane::_DragHandlePointerEndedHandler });
+        _dragHandlePointerCaptureLostRevoker = _dragHandle.PointerCaptureLost(winrt::auto_revoke, { this, &Pane::_DragHandlePointerEndedHandler });
+        // Don't let a click on the handle bubble up to the borders of our
+        // parents, which would focus another pane. Releasing the pointer
+        // focuses ours instead.
+        _dragHandleTappedRevoker = _dragHandle.Tapped(winrt::auto_revoke, [](auto&&, auto&& e) { e.Handled(true); });
+    }
+
+    // The handle has to be the last child to be above our content.
+    if (!attached || index + 1 != children.Size())
+    {
+        if (attached)
+        {
+            children.RemoveAt(index);
+        }
+        children.Append(_dragHandle);
+    }
+
+    _dragHandlePill.Background(_themeResources.dragHandleBrush);
+
+    // The handle covers the padding at the top of our content. With a pane
+    // above us, the top of that is covered by the splitter between us instead,
+    // and our border comes before the padding.
+    const auto hasTopBorder = WI_IsFlagSet(_borders, Borders::Top);
+    const auto top = hasTopBorder ? PaneSplitterSize / 2 : 0.0;
+    const auto bottom = PaneDragHandleHeight + (hasTopBorder ? PaneBorderSize : 0);
+    _dragHandle.Margin(ThicknessHelper::FromLengths(0, top, 0, 0));
+    _dragHandle.Height(bottom - top);
+}
+
+void Pane::_DragHandlePointerEnteredHandler(const winrt::Windows::Foundation::IInspectable& /*sender*/, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& /*e*/)
+{
+    _dragHandlePill.Opacity(PaneDragHandleHoverOpacity);
+}
+
+void Pane::_DragHandlePointerExitedHandler(const winrt::Windows::Foundation::IInspectable& /*sender*/, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& /*e*/)
+{
+    // While it's pressed, the handle stays highlighted until it's released.
+    if (!_dragHandlePointerId)
+    {
+        _dragHandlePill.Opacity(PaneDragHandleIdleOpacity);
+    }
+}
+
+// Method Description:
+// - Starts tracking a press of the grab handle with the left mouse button, or
+//   with a touch or pen contact, which are reported as the left button as well.
+//   It turns into a drag of this pane once the pointer moved far enough.
+void Pane::_DragHandlePointerPressedHandler(const winrt::Windows::Foundation::IInspectable& /*sender*/, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e)
+{
+    if (_dragHandlePointerId || !e.GetCurrentPoint(_dragHandle).Properties().IsLeftButtonPressed())
+    {
+        return;
+    }
+
+    if (_dragHandle.CapturePointer(e.Pointer()))
+    {
+        _dragHandlePointerId = e.Pointer().PointerId();
+        _dragHandlePressPosition = e.GetCurrentPoint(_root).Position();
+        _dragHandlePill.Opacity(PaneDragHandleHoverOpacity);
+        e.Handled(true);
+    }
+}
+
+// Method Description:
+// - Once the pointer that pressed the grab handle moved far enough, lets go of
+//   it and asks whoever owns this pane to drag it around (see DragHandleDragged).
+void Pane::_DragHandlePointerMovedHandler(const winrt::Windows::Foundation::IInspectable& /*sender*/, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e)
+{
+    if (!_dragHandlePointerId || *_dragHandlePointerId != e.Pointer().PointerId())
+    {
+        return;
+    }
+    e.Handled(true);
+
+    const auto position = e.GetCurrentPoint(_root).Position();
+    const auto dx = position.X - _dragHandlePressPosition.X;
+    const auto dy = position.Y - _dragHandlePressPosition.Y;
+    if (dx * dx + dy * dy < PaneDragHandleThreshold * PaneDragHandleThreshold)
+    {
+        return;
+    }
+
+    // Reset first, because releasing the capture raises PointerCaptureLost,
+    // which ends up in _DragHandlePointerEndedHandler.
+    _dragHandlePointerId.reset();
+    _dragHandle.ReleasePointerCaptures();
+    _dragHandlePill.Opacity(PaneDragHandleIdleOpacity);
+
+    DragHandleDragged.raise(shared_from_this(), _dragHandle, e.GetCurrentPoint(_dragHandle));
+}
+
+// Method Description:
+// - The grab handle was clicked without dragging it, so focus this pane, like a
+//   click on any other part of it does.
+void Pane::_DragHandlePointerReleasedHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e)
+{
+    if (!_dragHandlePointerId || *_dragHandlePointerId != e.Pointer().PointerId())
+    {
+        return;
+    }
+
+    _DragHandlePointerEndedHandler(sender, e);
+    _FocusFirstChild();
+    e.Handled(true);
+}
+
+// Method Description:
+// - Stops tracking the press of the grab handle. This is used for the release
+//   and the cancellation of the pointer, and for when something else took the
+//   capture.
+void Pane::_DragHandlePointerEndedHandler(const winrt::Windows::Foundation::IInspectable& /*sender*/, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e)
+{
+    if (!_dragHandlePointerId || *_dragHandlePointerId != e.Pointer().PointerId())
+    {
+        return;
+    }
+
+    // Reset first, because releasing the capture raises PointerCaptureLost,
+    // which ends up here again.
+    _dragHandlePointerId.reset();
+    _dragHandle.ReleasePointerCaptures();
+
+    // The pointer can be somewhere else than over the handle when it's
+    // released. Then the exit was skipped while it was pressed.
+    const auto position = e.GetCurrentPoint(_dragHandle).Position();
+    if (position.X < 0 || position.Y < 0 || position.X >= _dragHandle.ActualWidth() || position.Y >= _dragHandle.ActualHeight())
+    {
+        _dragHandlePill.Opacity(PaneDragHandleIdleOpacity);
+    }
 }
 
 // Method Description:
@@ -1734,6 +1934,8 @@ void Pane::_CloseChild(const bool closeFirst)
         }
 
         _UpdateBorders();
+        // We're a leaf now, which may have siblings to be dragged between.
+        _UpdateDragHandle();
 
         // Release our children.
         _firstChild = nullptr;
@@ -2140,7 +2342,8 @@ Borders Pane::_GetCommonBorders()
 // - Sets the row/column of our child UI elements, to match our current split type.
 // - In case the split definition or parent borders were changed, this recursively
 //   updates the children as well.
-// - Also makes sure that our splitter matches our split state.
+// - Also makes sure that our splitter matches our split state, and our grab
+//   handle our borders.
 // Arguments:
 // - <none>
 // Return Value:
@@ -2173,6 +2376,7 @@ void Pane::_ApplySplitDefinitions()
     }
     _UpdateBorders();
     _UpdateSplitter();
+    _UpdateDragHandle();
 }
 
 // Method Description:
@@ -2625,6 +2829,7 @@ void Pane::Maximize(std::shared_ptr<Pane> zoomedPane)
 {
     _zoomed = (zoomedPane == shared_from_this());
     _UpdateBorders();
+    _UpdateDragHandle();
     if (!_IsLeaf())
     {
         if (zoomedPane == _firstChild || zoomedPane == _secondChild)
@@ -2659,6 +2864,7 @@ void Pane::Restore(std::shared_ptr<Pane> zoomedPane)
 {
     _zoomed = false;
     _UpdateBorders();
+    _UpdateDragHandle();
     if (!_IsLeaf())
     {
         if (zoomedPane == _firstChild || zoomedPane == _secondChild)
@@ -3199,6 +3405,7 @@ void Pane::UpdateResources(const PaneResources& resources)
 {
     _themeResources = resources;
     UpdateVisuals();
+    _UpdateDragHandle();
 
     if (!_IsLeaf())
     {

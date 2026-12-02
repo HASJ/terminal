@@ -57,6 +57,10 @@ struct PaneResources
     winrt::Windows::UI::Xaml::Media::SolidColorBrush focusedBorderBrush{ nullptr };
     winrt::Windows::UI::Xaml::Media::SolidColorBrush unfocusedBorderBrush{ nullptr };
     winrt::Windows::UI::Xaml::Media::SolidColorBrush broadcastBorderBrush{ nullptr };
+    // The color of the grab handle that drags a pane around.
+    winrt::Windows::UI::Xaml::Media::SolidColorBrush dragHandleBrush{ nullptr };
+    // Panes only show a grab handle while panes can be dragged around.
+    bool paneDragEnabled{ false };
 };
 
 // Where a detached tree of panes goes when it's attached to a tab: either one
@@ -236,6 +240,12 @@ public:
     til::event<winrt::delegate<std::shared_ptr<Pane>>> LostFocus;
     til::event<winrt::delegate<std::shared_ptr<Pane>>> Detached;
 
+    // Raised when the grab handle of a leaf pane was pressed and then moved
+    // far enough to start dragging the pane. Passes the handle and the
+    // pointer point that the drag should start from.
+    using DragHandleDraggedArgs = winrt::delegate<std::shared_ptr<Pane>, winrt::Windows::UI::Xaml::UIElement, winrt::Windows::UI::Input::PointerPoint>;
+    til::event<DragHandleDraggedArgs> DragHandleDragged;
+
 private:
     struct PanePoint;
     struct PaneNeighborSearch;
@@ -287,6 +297,22 @@ private:
     bool _splitterCursorOverridden{ false };
     winrt::Windows::UI::Core::CoreCursor _splitterSavedCursor{ nullptr };
 
+    // The grab handle at the top of a leaf pane that has siblings, which drags
+    // the pane around, and the pill inside it that's actually drawn.
+    winrt::Windows::UI::Xaml::Controls::Border _dragHandle{ nullptr };
+    winrt::Windows::UI::Xaml::Controls::Border _dragHandlePill{ nullptr };
+    winrt::Windows::UI::Xaml::UIElement::PointerEntered_revoker _dragHandlePointerEnteredRevoker;
+    winrt::Windows::UI::Xaml::UIElement::PointerExited_revoker _dragHandlePointerExitedRevoker;
+    winrt::Windows::UI::Xaml::UIElement::PointerPressed_revoker _dragHandlePointerPressedRevoker;
+    winrt::Windows::UI::Xaml::UIElement::PointerMoved_revoker _dragHandlePointerMovedRevoker;
+    winrt::Windows::UI::Xaml::UIElement::PointerReleased_revoker _dragHandlePointerReleasedRevoker;
+    winrt::Windows::UI::Xaml::UIElement::PointerCanceled_revoker _dragHandlePointerCanceledRevoker;
+    winrt::Windows::UI::Xaml::UIElement::PointerCaptureLost_revoker _dragHandlePointerCaptureLostRevoker;
+    winrt::Windows::UI::Xaml::UIElement::Tapped_revoker _dragHandleTappedRevoker;
+    // The pointer that pressed the grab handle, if any, and where it did so.
+    std::optional<uint32_t> _dragHandlePointerId;
+    winrt::Windows::Foundation::Point _dragHandlePressPosition{};
+
     Borders _borders{ Borders::None };
 
     bool _zoomed{ false };
@@ -322,6 +348,14 @@ private:
     void _SplitterPointerMovedHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e);
     void _SplitterPointerEndedHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e);
     void _SplitterUnloadedHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::RoutedEventArgs& e);
+
+    void _UpdateDragHandle();
+    void _DragHandlePointerEnteredHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e);
+    void _DragHandlePointerExitedHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e);
+    void _DragHandlePointerPressedHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e);
+    void _DragHandlePointerMovedHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e);
+    void _DragHandlePointerReleasedHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e);
+    void _DragHandlePointerEndedHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e);
 
     std::shared_ptr<Pane> _FindParentOfPane(const std::shared_ptr<Pane> pane);
     std::pair<PanePoint, PanePoint> _GetOffsetsForPane(const PanePoint parentOffset) const;

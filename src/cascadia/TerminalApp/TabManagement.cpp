@@ -163,6 +163,18 @@ namespace winrt::TerminalApp::implementation
             }
         });
 
+        // A pane of the tab is dragged by its grab handle, to move it to
+        // another place in this window.
+        newTabImpl->PaneDragRequested([weakTab, weakThis{ get_weak() }](std::shared_ptr<Pane> pane, WUX::UIElement handle, winrt::Windows::UI::Input::PointerPoint point) {
+            const auto page{ weakThis.get() };
+            const auto tab{ weakTab.get() };
+
+            if (page && tab)
+            {
+                page->_StartPaneDrag(tab, std::move(pane), std::move(handle), std::move(point));
+            }
+        });
+
         auto tabViewItem = newTabImpl->TabViewItem();
         _tabView.TabItems().InsertAt(insertPosition, tabViewItem);
 
