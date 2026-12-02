@@ -31,6 +31,20 @@ namespace UiSmoke
                 new Scenario("M11", "enableTabDragDrop: false turns the drags off, but not the splitter", M11),
                 new Scenario("M12", "Dragging a tab to another window", M12) { NeedsDragDrop = true, TimeoutSec = 360 },
                 new Scenario("M13", "Zoomed target, read-only pane, and the settings tab", M13) { NeedsDragDrop = true, TimeoutSec = 360 },
+                new Scenario("M14", "Esc, or a release outside the window, ends a splitter drag", M14) { TimeoutSec = 240 },
+                new Scenario("M15", "The split ratio survives a window resize", M15),
+                new Scenario("M16", "The resize cursor goes when the splitter under it goes", M16) { TimeoutSec = 240 },
+                new Scenario("M17", "Esc after a spring-loaded tab switch goes back and moves nothing", M17) { NeedsDragDrop = true, TimeoutSec = 240 },
+                new Scenario("M18", "A text or file drag onto a pane still pastes, with no drop preview", M18) { NeedsDragDrop = true, TimeoutSec = 240 },
+                new Scenario("M19", "A pane dropped outside its window, or on another window, stays", M19) { NeedsDragDrop = true, TimeoutSec = 240 },
+                new Scenario("M20", "A pane dropped on the strip makes one tab at the drop position", M20) { NeedsDragDrop = true, TimeoutSec = 300 },
+                new Scenario("M21", "Move pane to new tab with the focus on a parent pane", M21) { TimeoutSec = 240 },
+                new Scenario("M22", "enableTabDragDrop toggled while Terminal runs", M22) { NeedsDragDrop = true, TimeoutSec = 300 },
+                new Scenario("M23", "Zoomed source: a tab dragged away, a pane moved out by the command", M23) { NeedsDragDrop = true, TimeoutSec = 240 },
+                new Scenario("M24", "Scratchpad, snippets and markdown panes: resize, move, merge", M24) { NeedsDragDrop = true, TimeoutSec = 420 },
+                new Scenario("M25", "Not elevated: M3, M4 and M7 with Terminal started as a basic user", M25) { NeedsDragDrop = true, TimeoutSec = 360 },
+                new Scenario("M26", "What Narrator is told after a merge or a pane move", M26) { NeedsDragDrop = true, TimeoutSec = 480 },
+                new Scenario("M27", "The splitter and the grab handle are no tab stops", M27) { TimeoutSec = 240 },
             };
         }
 
