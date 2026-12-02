@@ -1177,7 +1177,8 @@ namespace UiSmoke
         {
             // COINIT_MULTITHREADED; UIA wants its event handlers added from an MTA.
             CoInitializeEx(IntPtr.Zero, 0);
-            int getRoot = 5, fromHandle = 6, add = 67;
+            // What the type library of Windows 11 24H2 says, in case it can't be read.
+            int getRoot = 5, fromHandle = 6, add = 68;
             try
             {
                 var lib = LoadTypeLibEx(Path.Combine(Environment.SystemDirectory, "UIAutomationCore.dll"), 2);
