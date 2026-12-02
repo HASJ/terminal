@@ -948,6 +948,14 @@
     <value>Active pane moved to new tab</value>
     <comment>This text is read out by screen readers upon a successful pane movement to a new tab within the existing window.</comment>
   </data>
+  <data name="TerminalPage_TabMergedAnnouncement" xml:space="preserve">
+    <value>"{0}" tab merged into "{1}" tab</value>
+    <comment>{Locked="{0}"}{Locked="{1}"}This text is read out by screen readers upon a successful tab merge. {0} is the name of the tab that was merged. {1} is the name of the tab it was merged into.</comment>
+  </data>
+  <data name="DragMergeTabCaption" xml:space="preserve">
+    <value>Merge into this tab</value>
+    <comment>The caption shown next to the pointer while dragging a tab over another tab, to tell the user that dropping it there will merge the two tabs into one tab with split panes.</comment>
+  </data>
   <data name="CmdAppendCommandLineDesc" xml:space="preserve">
     <value>If set, the command will be appended to the profile's default command instead of replacing it.</value>
   </data>

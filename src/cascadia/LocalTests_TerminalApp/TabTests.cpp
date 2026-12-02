@@ -94,6 +94,14 @@ namespace TerminalAppLocalTests
         TEST_METHOD(SplitterDragOnlyResizesOwningSplit);
         TEST_METHOD(SplitterFollowsPaneTreeChanges);
 
+        TEST_METHOD(MergeTabIntoActivePane);
+        TEST_METHOD(MergeTabAtRootLeft);
+        TEST_METHOD(MergeTabAtRootRight);
+        TEST_METHOD(MergeTabAtRootUp);
+        TEST_METHOD(MergeTabAtRootDown);
+        TEST_METHOD(PaneDropZones);
+        TEST_METHOD(HeaderMergeZone);
+
         TEST_METHOD(NextMRUTab);
         TEST_METHOD(VerifyCommandPaletteTabSwitcherOrder);
 
@@ -123,6 +131,7 @@ namespace TerminalAppLocalTests
                                      CascadiaSettings initialSettings);
         winrt::com_ptr<winrt::TerminalApp::implementation::TerminalPage> _commonSetup();
         void _createNestedSplitTree(winrt::com_ptr<winrt::TerminalApp::implementation::TerminalPage>& page);
+        void _mergeTabAndVerify(const PaneAttachTarget& where);
         winrt::com_ptr<winrt::TerminalApp::implementation::WindowProperties> _windowProperties;
         winrt::com_ptr<winrt::TerminalApp::implementation::ContentManager> _contentManager;
     };
@@ -1475,6 +1484,190 @@ namespace TerminalAppLocalTests
             VERIFY_IS_TRUE(tab->_rootPane->_firstChild->_IsLeaf());
             verifySplitters(tab->_rootPane);
         });
+    }
+
+    // Method Description:
+    // - Merges the first tab, with the panes of _createNestedSplitTree, into a
+    //   second tab that is split like this, with `b` focused:
+    //   ---------
+    //   |   a   |   <- horizontal split, 70/30
+    //   |-------|
+    //   |   b   |
+    //   ---------
+    //   Then checks where the panes of the first tab end up.
+    // Arguments:
+    // - where: where the panes of the first tab go in the second tab
+    void TabTests::_mergeTabAndVerify(const PaneAttachTarget& where)
+    {
+        auto page = _commonSetup();
+        VERIFY_IS_NOT_NULL(page);
+
+        Log::Comment(L"Create nested splits with non-default ratios");
+        _createNestedSplitTree(page);
+
+        Log::Comment(L"Create a second tab with two panes to merge the first one into");
+        TestOnUIThread([&page]() {
+            NewTerminalArgs newTerminalArgs{ 1 };
+            page->_OpenNewTab(newTerminalArgs);
+        });
+        VERIFY_ARE_EQUAL(2u, page->_tabs.Size());
+
+        TestOnUIThread([&page]() {
+            page->_SelectTab(1);
+        });
+        Sleep(250);
+
+        TestOnUIThread([&page]() {
+            page->_SplitPane(nullptr, SplitDirection::Down, 0.3f, page->_MakePane(nullptr, page->_GetFocusedTab(), nullptr));
+        });
+        Sleep(250);
+
+        Log::Comment(L"Select the first tab, like when it's dragged");
+        TestOnUIThread([&page]() {
+            page->_SelectTab(0);
+        });
+        Sleep(250);
+
+        // Merging closes the first tab, so hold on to both tabs, and to the
+        // panes of the first one.
+        winrt::com_ptr<winrt::TerminalApp::implementation::Tab> sourceTab;
+        winrt::com_ptr<winrt::TerminalApp::implementation::Tab> targetTab;
+        std::shared_ptr<Pane> sourceRoot;
+        std::shared_ptr<Pane> sourceFocus;
+        TestOnUIThread([&]() {
+            sourceTab = page->_GetTabImpl(page->_tabs.GetAt(0));
+            targetTab = page->_GetTabImpl(page->_tabs.GetAt(1));
+            VERIFY_ARE_EQUAL(2, targetTab->GetLeafPaneCount());
+            VERIFY_IS_TRUE(SplitRatioIs(targetTab->_rootPane->_desiredSplitPosition, 0.7f));
+            sourceRoot = sourceTab->_rootPane;
+            sourceFocus = sourceTab->_activePane;
+
+            Log::Comment(L"A tab can't be merged into itself");
+            VERIFY_IS_FALSE(page->_MergeTab(sourceTab, sourceTab, where));
+            VERIFY_ARE_EQUAL(2u, page->_tabs.Size());
+
+            Log::Comment(L"Merge the first tab into the second one");
+            VERIFY_IS_TRUE(page->_MergeTab(sourceTab, targetTab, where));
+
+            Log::Comment(L"The pane that was focused in the first tab is focused");
+            VERIFY_IS_TRUE(targetTab->_activePane == sourceFocus);
+        });
+        Sleep(250);
+
+        TestOnUIThread([&]() {
+            Log::Comment(L"The first tab is closed, and the second one is shown with all of the panes");
+            VERIFY_ARE_EQUAL(1u, page->_tabs.Size());
+            VERIFY_IS_TRUE(page->_GetFocusedTabImpl() == targetTab);
+            VERIFY_ARE_EQUAL(6, targetTab->GetLeafPaneCount());
+
+            const auto& root{ targetTab->_rootPane };
+            if (where.atRoot)
+            {
+                Log::Comment(L"The moved panes are in a new 50/50 split next to all of the panes of the second tab");
+                const auto movedFirst = where.direction == SplitDirection::Left || where.direction == SplitDirection::Up;
+                const auto vertical = where.direction == SplitDirection::Left || where.direction == SplitDirection::Right;
+                VERIFY_IS_TRUE((movedFirst ? root->_firstChild : root->_secondChild) == sourceRoot);
+                VERIFY_IS_TRUE(root->_splitState == (vertical ? SplitState::Vertical : SplitState::Horizontal));
+                VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, 0.5f));
+
+                Log::Comment(L"The split of the second tab keeps its ratio");
+                const auto& kept{ movedFirst ? root->_secondChild : root->_firstChild };
+                VERIFY_IS_TRUE(kept->_splitState == SplitState::Horizontal);
+                VERIFY_IS_TRUE(SplitRatioIs(kept->_desiredSplitPosition, 0.7f));
+            }
+            else
+            {
+                Log::Comment(L"The moved panes are in a new 50/50 split of the focused pane of the second tab");
+                VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, 0.7f));
+                VERIFY_IS_TRUE(root->_secondChild->_secondChild == sourceRoot);
+                VERIFY_IS_TRUE(SplitRatioIs(root->_secondChild->_desiredSplitPosition, 0.5f));
+            }
+
+            Log::Comment(L"Every split of the moved panes keeps its ratio");
+            VERIFY_IS_TRUE(SplitRatioIs(sourceRoot->_desiredSplitPosition, 0.4f));
+            VERIFY_IS_TRUE(SplitRatioIs(sourceRoot->_firstChild->_desiredSplitPosition, 0.3f));
+            VERIFY_IS_TRUE(SplitRatioIs(sourceRoot->_secondChild->_desiredSplitPosition, 0.7f));
+        });
+    }
+
+    void TabTests::MergeTabIntoActivePane()
+    {
+        _mergeTabAndVerify({ SplitDirection::Automatic, false });
+    }
+
+    void TabTests::MergeTabAtRootLeft()
+    {
+        _mergeTabAndVerify({ SplitDirection::Left, true });
+    }
+
+    void TabTests::MergeTabAtRootRight()
+    {
+        _mergeTabAndVerify({ SplitDirection::Right, true });
+    }
+
+    void TabTests::MergeTabAtRootUp()
+    {
+        _mergeTabAndVerify({ SplitDirection::Up, true });
+    }
+
+    void TabTests::MergeTabAtRootDown()
+    {
+        _mergeTabAndVerify({ SplitDirection::Down, true });
+    }
+
+    void TabTests::PaneDropZones()
+    {
+        using Page = winrt::TerminalApp::implementation::TerminalPage;
+        const winrt::Windows::Foundation::Size size{ 1000, 500 };
+        const auto zone = [&](const float x, const float y) {
+            return Page::_PaneAttachTargetFromPoint({ x, y }, size);
+        };
+        const PaneAttachTarget center{};
+
+        Log::Comment(L"The middle of the content splits the active pane");
+        VERIFY_IS_TRUE((zone(500.f, 250.f) == center));
+        VERIFY_IS_TRUE((zone(300.f, 250.f) == center));
+        VERIFY_IS_TRUE((zone(250.f, 250.f) == center));
+
+        Log::Comment(L"The outer quarter at each edge splits around all of the panes");
+        VERIFY_IS_TRUE((zone(249.f, 250.f) == PaneAttachTarget{ SplitDirection::Left, true }));
+        VERIFY_IS_TRUE((zone(50.f, 250.f) == PaneAttachTarget{ SplitDirection::Left, true }));
+        VERIFY_IS_TRUE((zone(950.f, 250.f) == PaneAttachTarget{ SplitDirection::Right, true }));
+        VERIFY_IS_TRUE((zone(500.f, 25.f) == PaneAttachTarget{ SplitDirection::Up, true }));
+        VERIFY_IS_TRUE((zone(500.f, 475.f) == PaneAttachTarget{ SplitDirection::Down, true }));
+
+        Log::Comment(L"In a corner, the closest edge wins, relative to the size of the content");
+        VERIFY_IS_TRUE((zone(25.f, 50.f) == PaneAttachTarget{ SplitDirection::Left, true }));
+        VERIFY_IS_TRUE((zone(50.f, 15.f) == PaneAttachTarget{ SplitDirection::Up, true }));
+        VERIFY_IS_TRUE((zone(990.f, 480.f) == PaneAttachTarget{ SplitDirection::Right, true }));
+        VERIFY_IS_TRUE((zone(950.f, 490.f) == PaneAttachTarget{ SplitDirection::Down, true }));
+
+        Log::Comment(L"Points outside of the content count as being on its edge");
+        VERIFY_IS_TRUE((zone(-10.f, 250.f) == PaneAttachTarget{ SplitDirection::Left, true }));
+        VERIFY_IS_TRUE((zone(500.f, 600.f) == PaneAttachTarget{ SplitDirection::Down, true }));
+
+        Log::Comment(L"Content without a size splits the active pane");
+        VERIFY_IS_TRUE((Page::_PaneAttachTargetFromPoint({ 10.f, 10.f }, { 0.f, 0.f }) == center));
+    }
+
+    void TabTests::HeaderMergeZone()
+    {
+        using Page = winrt::TerminalApp::implementation::TerminalPage;
+
+        Log::Comment(L"The middle half of a tab header merges the tabs");
+        VERIFY_IS_TRUE(Page::_IsInHeaderMergeZone(25, 100));
+        VERIFY_IS_TRUE(Page::_IsInHeaderMergeZone(50, 100));
+        VERIFY_IS_TRUE(Page::_IsInHeaderMergeZone(75, 100));
+
+        Log::Comment(L"The outer quarters are left to the TabView, to reorder the tabs");
+        VERIFY_IS_FALSE(Page::_IsInHeaderMergeZone(0, 100));
+        VERIFY_IS_FALSE(Page::_IsInHeaderMergeZone(20, 100));
+        VERIFY_IS_FALSE(Page::_IsInHeaderMergeZone(80, 100));
+        VERIFY_IS_FALSE(Page::_IsInHeaderMergeZone(100, 100));
+
+        Log::Comment(L"A header without a size doesn't merge anything");
+        VERIFY_IS_FALSE(Page::_IsInHeaderMergeZone(0, 0));
+        VERIFY_IS_FALSE(Page::_IsInHeaderMergeZone(10, 0));
     }
 
     void TabTests::NextMRUTab()

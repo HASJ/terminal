@@ -816,6 +816,39 @@ namespace winrt::TerminalApp::implementation
     }
 
     // Method Description:
+    // - Add a detached tree of panes to this tab, keeping the splits inside of
+    //   it as they are. The tree goes into a new 50/50 split, either around all
+    //   of our panes (target.atRoot), or of the active pane.
+    // - Afterwards, the pane that was active in the tree is our active pane.
+    // Arguments:
+    // - tree: The pane (or root of a tree of panes) to add.
+    // - target: Where to add it.
+    // Return Value:
+    // - <none>
+    void Tab::AttachPaneTree(std::shared_ptr<Pane> tree, const PaneAttachTarget& target)
+    {
+        ASSERT_UI_THREAD();
+
+        // SplitPane makes the new tree our active pane, which clears the active
+        // pane inside of it, so remember that one first.
+        const auto focus = tree->GetActivePane();
+
+        // Splitting a parent pane moves all of its children into its first
+        // child, so splitting the root puts the tree next to all of our panes.
+        if (target.atRoot && _activePane != _rootPane)
+        {
+            _UpdateActivePane(_rootPane);
+        }
+
+        SplitPane(target.direction, 0.5f, tree);
+
+        if (focus)
+        {
+            _UpdateActivePane(focus);
+        }
+    }
+
+    // Method Description:
     // - Attaches the given color picker to ourselves
     // - Typically will be called after we have sent a request for the color picker
     // Arguments:

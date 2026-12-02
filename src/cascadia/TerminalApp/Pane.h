@@ -59,6 +59,17 @@ struct PaneResources
     winrt::Windows::UI::Xaml::Media::SolidColorBrush broadcastBorderBrush{ nullptr };
 };
 
+// Where a detached tree of panes goes when it's attached to a tab: either one
+// half of a new outermost split around the whole tab (atRoot), or a split of
+// the tab's active pane.
+struct PaneAttachTarget
+{
+    winrt::Microsoft::Terminal::Settings::Model::SplitDirection direction{ winrt::Microsoft::Terminal::Settings::Model::SplitDirection::Automatic };
+    bool atRoot{ false };
+
+    bool operator==(const PaneAttachTarget&) const noexcept = default;
+};
+
 class Pane : public std::enable_shared_from_this<Pane>
 {
 public:

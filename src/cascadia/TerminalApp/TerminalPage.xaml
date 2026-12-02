@@ -51,6 +51,19 @@
             </Grid.Background>
         </Grid>
 
+        <!--  Shows where a tab dragged over the TabContent will be merged  -->
+        <Border x:Name="PaneDropPreview"
+                Grid.Row="2"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                IsHitTestVisible="False"
+                Opacity="0.3"
+                Visibility="Collapsed">
+            <Border.Background>
+                <SolidColorBrush Color="{ThemeResource SystemAccentColor}" />
+            </Border.Background>
+        </Border>
+
         <!--
             GH#12775 et. al: After switching to ControlsV2, it seems that
             delay-loading a dialog causes the ContentDialog to be assigned a

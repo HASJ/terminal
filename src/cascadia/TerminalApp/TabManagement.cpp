@@ -171,6 +171,12 @@ namespace winrt::TerminalApp::implementation
 
         tabViewItem.PointerPressed({ this, &TerminalPage::_OnTabPointerPressed });
 
+        // Another tab can be dropped onto this one, to merge them.
+        tabViewItem.AllowDrop(_tabDragDropEnabled());
+        tabViewItem.DragOver({ get_weak(), &TerminalPage::_onTabItemDragOver });
+        tabViewItem.DragLeave({ get_weak(), &TerminalPage::_onTabItemDragLeave });
+        tabViewItem.Drop({ get_weak(), &TerminalPage::_onTabItemDrop });
+
         // When the tab requests close, try to close it (prompt for approval, if required)
         newTabImpl->CloseRequested([weakTab, weakThis{ get_weak() }](auto&& /*s*/, auto&& /*e*/) {
             auto page{ weakThis.get() };
@@ -1234,6 +1240,10 @@ namespace winrt::TerminalApp::implementation
         _rearranging = true;
         _rearrangeFrom = std::nullopt;
         _rearrangeTo = std::nullopt;
+
+        _paneDrop.pendingMerge.reset();
+        _paneDrop.selectedBeforeSpringLoad = nullptr;
+        _StopSpringLoad();
     }
 
     void TerminalPage::_TabDragCompleted(const IInspectable& /*sender*/,
@@ -1263,6 +1273,21 @@ namespace winrt::TerminalApp::implementation
             // Selecting the dropped tab
             TabRow().TabView().SelectedIndex(to.value());
         }
+
+        _StopSpringLoad();
+        _HidePaneDropPreview();
+        if (_paneDrop.pendingMerge)
+        {
+            // The tab was dropped onto another tab. Merge it into that one.
+            _RunPendingMerge();
+        }
+        else if (!to.has_value() && _paneDrop.selectedBeforeSpringLoad && _GetTabIndex(_paneDrop.selectedBeforeSpringLoad))
+        {
+            // Hovering over another tab selected it (see _StartSpringLoad), but
+            // the tab wasn't dropped onto it. Go back to the tab from before.
+            _tabView.SelectedItem(_paneDrop.selectedBeforeSpringLoad.TabViewItem());
+        }
+        _paneDrop.selectedBeforeSpringLoad = nullptr;
 
         from = std::nullopt;
         to = std::nullopt;

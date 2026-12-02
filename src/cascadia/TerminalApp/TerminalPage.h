@@ -349,6 +349,27 @@ namespace winrt::TerminalApp::implementation
             winrt::Windows::Foundation::Point dragOffset{ 0, 0 };
         } _stashed;
 
+        // State for dropping a dragged tab onto another tab (its header or its
+        // content), to merge the two tabs into one.
+        struct PaneDropState
+        {
+            struct Merge
+            {
+                // Null for panes that come from another window.
+                winrt::weak_ref<winrt::TerminalApp::implementation::Tab> source;
+                winrt::weak_ref<winrt::TerminalApp::implementation::Tab> target;
+                PaneAttachTarget where;
+            };
+            // A merge within this window. It runs once the drag is completed.
+            std::optional<Merge> pendingMerge;
+            // A merge of panes from another window, consumed by AttachContent.
+            std::optional<Merge> incomingMerge;
+            // Hovering over the header of a tab for a moment selects that tab.
+            SafeDispatcherTimer springLoadTimer;
+            winrt::weak_ref<winrt::TerminalApp::implementation::Tab> springLoadTab;
+            winrt::TerminalApp::Tab selectedBeforeSpringLoad{ nullptr };
+        } _paneDrop;
+
         safe_void_coroutine _NewTerminalByDrop(const Windows::Foundation::IInspectable&, winrt::Windows::UI::Xaml::DragEventArgs e);
 
         __declspec(noinline) CommandPalette _loadCommandPaletteSlowPath();
@@ -614,6 +635,27 @@ namespace winrt::TerminalApp::implementation
         void _onTabStripDragOver(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::DragEventArgs& e);
         void _onTabStripDrop(winrt::Windows::Foundation::IInspectable sender, winrt::Windows::UI::Xaml::DragEventArgs e);
         void _onTabDroppedOutside(winrt::Windows::Foundation::IInspectable sender, winrt::Microsoft::UI::Xaml::Controls::TabViewTabDroppedOutsideEventArgs e);
+        void _onTabItemDragOver(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::DragEventArgs& e);
+        void _onTabItemDragLeave(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::DragEventArgs& e);
+        void _onTabItemDrop(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::DragEventArgs& e);
+        void _onTabContentDragOver(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::DragEventArgs& e);
+        void _onTabContentDragLeave(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::DragEventArgs& e);
+        void _onTabContentDrop(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::DragEventArgs& e);
+
+        bool _MergeTab(const winrt::com_ptr<Tab>& source, const winrt::com_ptr<Tab>& target, const PaneAttachTarget& where);
+        void _AttachPaneTree(const winrt::com_ptr<Tab>& tab, std::shared_ptr<Pane> tree, const PaneAttachTarget& where);
+        void _ShowTabNow(const winrt::TerminalApp::Tab& tab);
+        safe_void_coroutine _RunPendingMerge();
+        void _DropPanes(const uint64_t sourceWindow, const winrt::com_ptr<Tab>& target, const PaneAttachTarget& where);
+        winrt::com_ptr<Tab> _PaneDropTarget(const uint64_t sourceWindow, const winrt::TerminalApp::Tab& tab) const;
+        static std::optional<uint64_t> _PaneDragSourceWindow(const winrt::Windows::ApplicationModel::DataTransfer::DataPackageView& data);
+        static PaneAttachTarget _PaneAttachTargetFromPoint(const winrt::Windows::Foundation::Point point, const winrt::Windows::Foundation::Size size) noexcept;
+        static bool _IsInHeaderMergeZone(const double x, const double width) noexcept;
+        void _ShowPaneDropPreview(const winrt::com_ptr<Tab>& tab, const PaneAttachTarget& where);
+        void _HidePaneDropPreview();
+        void _StartSpringLoad(const winrt::com_ptr<Tab>& tab);
+        void _StopSpringLoad();
+        void _SpringLoadTimerTick(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::Foundation::IInspectable& e);
 
         void _DetachPaneFromWindow(std::shared_ptr<Pane> pane);
         void _DetachTabFromWindow(const winrt::com_ptr<Tab>& tabImpl);
