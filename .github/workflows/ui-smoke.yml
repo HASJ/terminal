@@ -1,0 +1,78 @@
+# The UI smoke test of Windows Terminal dev builds: drives a portable build
+# with real mouse and keyboard input on a runner and reports a verdict per
+# scenario. See .github/ui-smoke/run-ui-smoke.ps1.
+name: UI smoke
+
+on:
+  push:
+    branches: [ci/ui-smoke]
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Comma-separated scenario IDs to run besides the self-check (empty runs all)
+        required: false
+        default: ''
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: ui-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ui-smoke:
+    name: ui-smoke (${{ matrix.build }})
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The builds under test: the ids of runs of build.yml in this
+          # repository, whose WindowsTerminalDev_0.0.1.0_x64.zip artifact holds
+          # the portable build. Change run-id to test another build.
+          - build: paste
+            run-id: '46829997854' # dev/paste-in-line @ 2ae410b7a
+          - build: mouse
+            run-id: '46868686013' # dev/tab-split-mouse @ 487f74c62
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out the harness
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Download the build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ matrix.run-id }}
+          BUILD: ${{ matrix.build }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "wt-$env:BUILD"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          gh run download $env:RUN_ID --repo $env:GH_REPO -n WindowsTerminalDev_0.0.1.0_x64.zip -D $dir
+          if ($LASTEXITCODE -ne 0) { throw "gh run download failed with exit code $LASTEXITCODE" }
+          Get-ChildItem -Path $dir -Recurse -File | Select-Object -First 30 FullName, Length | Format-Table -AutoSize | Out-String -Width 300
+
+      - name: Run the UI smoke test
+        env:
+          BUILD: ${{ matrix.build }}
+          UI_SMOKE_ONLY: ${{ inputs.only }}
+        run: |
+          ./.github/ui-smoke/run-ui-smoke.ps1 -Build $env:BUILD `
+            -BuildDir (Join-Path $env:RUNNER_TEMP "wt-$env:BUILD") `
+            -OutDir (Join-Path $env:RUNNER_TEMP "ui-smoke-results/$env:BUILD")
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-smoke-${{ matrix.build }}
+          path: ${{ runner.temp }}/ui-smoke-results/${{ matrix.build }}
+          if-no-files-found: warn
