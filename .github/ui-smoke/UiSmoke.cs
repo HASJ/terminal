@@ -1537,6 +1537,12 @@ namespace UiSmoke
         public string Dir;
         public IntPtr Hwnd;
         public int Pid;
+        // The window as it appeared, before Start moved and fronted it: its
+        // rectangle, whether it was the foreground window, and how long after
+        // the launch it was found (including WaitWindow's 300 ms).
+        public Rc FirstRect;
+        public bool FirstForeground;
+        public long FirstMs;
 
         // Start Terminal as a basic user (Native.StartRestricted), without
         // the administrator's rights the harness has.
@@ -1555,7 +1561,9 @@ namespace UiSmoke
             return new Rc(H.Work.X + 20, H.Work.Y + 20, w, h);
         }
 
-        public static Session Start(Ctx c, Cfg cfg, string commandline, string[] probes, int tabs, string[] terms, Rc? place = null)
+        // quiet: the launch goes to the log only, with no note and no
+        // screenshot, for a scenario that launches Terminal many times.
+        public static Session Start(Ctx c, Cfg cfg, string commandline, string[] probes, int tabs, string[] terms, Rc? place = null, bool quiet = false)
         {
             H.KillAll();
             c.Launches++;
@@ -1571,8 +1579,12 @@ namespace UiSmoke
 
             var s = new Session { C = c, P = new Probes(dir), Dir = dir };
             var before = H.TermWindows();
+            var launched = Stopwatch.StartNew();
             s.Launch(commandline.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries));
             s.Hwnd = s.WaitWindow(before, 30000);
+            s.FirstMs = launched.ElapsedMilliseconds;
+            s.FirstRect = Native.WindowRect(s.Hwnd);
+            s.FirstForeground = Native.GetForegroundWindow() == s.Hwnd;
             s.Pid = Native.PidOf(s.Hwnd);
             if (BasicUser)
             {
@@ -1605,7 +1617,13 @@ namespace UiSmoke
                 throw new BlockedException("Terminal did not show " + tabs + " tab(s) with panes [" + string.Join(",", terms) + "]: " + (snap == null ? "no snapshot" : snap.Describe()));
             }
             H.Sleep(500);
-            c.Note("launch " + c.Launches + " `" + commandline + "`: " + s.Snap().Describe() + " window " + Native.WindowRect(s.Hwnd) + " dpi " + H.Dpi);
+            var line = "launch " + c.Launches + " `" + commandline + "`: " + s.Snap().Describe() + " window " + Native.WindowRect(s.Hwnd) + " dpi " + H.Dpi;
+            if (quiet)
+            {
+                Log.W("  " + line);
+                return s;
+            }
+            c.Note(line);
             c.Shot("start");
             return s;
         }

@@ -1,7 +1,7 @@
 // The scenarios of the paste build (dev/paste-in-line): shift+insert pastes
-// the clipboard as a single line, without the multi-line paste warning. P6 and
-// P7 run checks of the mouse build on this one, which has none of its changes,
-// so a failure there can be told from what Terminal did before.
+// the clipboard as a single line, without the multi-line paste warning. P6, P7
+// and P8 run checks of the mouse build on this one, which has none of its
+// changes, so a failure there can be told from what Terminal did before.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -24,7 +24,13 @@ namespace UiSmoke
                 new Scenario("P5", "The command palette lists Paste as single line and Paste", P5),
                 new Scenario("P6", "Control for the mouse build's M18: text and file drags onto a pane", P6) { NeedsDragDrop = true, TimeoutSec = 240 },
                 new Scenario("P7", "Control for the mouse build's M17: Esc during a tab drag along the strip", P7) { NeedsDragDrop = true },
+                new Scenario("P8", "Control for the mouse build's M28: the startup race of the third split (INFO)", P8) { TimeoutSec = 900 },
             };
+        }
+
+        static void P8(Ctx c)
+        {
+            c.AsControl("mouse", () => SplitRace(c));
         }
 
         static void P6(Ctx c)

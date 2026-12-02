@@ -45,6 +45,7 @@ namespace UiSmoke
                 new Scenario("M25", "Not elevated: M3, M4 and M7 with Terminal started as a basic user", M25) { NeedsDragDrop = true, TimeoutSec = 360 },
                 new Scenario("M26", "What Narrator is told after a merge or a pane move", M26) { NeedsDragDrop = true, TimeoutSec = 480 },
                 new Scenario("M27", "The splitter and the grab handle are no tab stops", M27) { TimeoutSec = 240 },
+                new Scenario("M28", "How often the startup race makes the third split split A (INFO)", M28) { TimeoutSec = 900 },
             };
         }
 

@@ -3,7 +3,8 @@
 // resize cursor; Esc after a spring-load, text and file drags, where a pane can
 // and can't be dropped; Move pane to new tab on a parent pane; the setting
 // toggled live, zoomed sources and non-terminal panes; Terminal not elevated;
-// and what Narrator is told, and which elements take the keyboard focus.
+// what Narrator is told, and which elements take the keyboard focus; and how
+// often a startup race makes ThreeSplits split the wrong pane.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -1434,6 +1435,97 @@ namespace UiSmoke
             c.Note(key + " from the first tab header (" + start + "): " + string.Join(" -> ", steps));
             c.Expect(key + " from the tab header never stops on the splitter or a handle", hits.Count == 0, "no stop of the splitter's or a handle's shape",
                      hits.Count == 0 ? steps.Count + " stops, none of that shape" : string.Join(" / ", hits));
+        }
+
+        // ---- The startup race of ThreeSplits ----------------------------
+
+        // ThreeSplits now and then splits A last instead of B (see M2 and
+        // M21). This launches it RaceLaunches times in each of two batches,
+        // each launch a fresh Terminal that the next one closes, and counts
+        // which pane the third action split: first with the pointer where the
+        // window appears, then with it parked outside any window, in case
+        // hovering matters. M28 runs it on the mouse build, P8 on the paste
+        // build, whose pane, tab and startup code are upstream's. It records
+        // INFO only.
+        const int RaceLaunches = 30;
+        static readonly string[] RaceShapes = { "C split B", "C split A", "other", "launch failed" };
+
+        static void M28(Ctx c)
+        {
+            SplitRace(c);
+        }
+
+        static void SplitRace(Ctx c)
+        {
+            // enableTabDragDrop: true is the default of both builds, so both
+            // read the same settings as M2, and the mouse build shows its
+            // grab handles.
+            var cfg = MouseCfg();
+            var clock = Stopwatch.StartNew();
+            var outside = new Pt(H.Work.Right - 8, H.Work.Bottom - 8);
+            // Where the last window appeared. The first guess is where Start
+            // puts every window.
+            var appeared = Session.DefaultPlace();
+            foreach (var parked in new[] { false, true })
+            {
+                var batch = parked ? "pointer outside any window" : "pointer over the window";
+                var counts = RaceShapes.ToDictionary(k => k, k => 0);
+                var under = new SortedSet<string>(StringComparer.Ordinal);
+                int launches = 0, overIt = 0, foreground = 0, failedInRow = 0;
+                for (var i = 1; i <= RaceLaunches; i++)
+                {
+                    if (clock.Elapsed.TotalSeconds > 780)
+                    {
+                        c.Note(batch + ": stopped after " + (i - 1) + " launches, to finish within the time limit");
+                        break;
+                    }
+
+                    // Over the left pane of where the last window appeared,
+                    // or in the corner of the work area, away from any window.
+                    var at = parked ? outside : appeared.At(0.3, 0.6);
+                    Input.MoveTo(at);
+                    H.Sleep(200);
+                    var pos = Input.Pos();
+                    var root = Native.RootAt(pos);
+                    under.Add(root == IntPtr.Zero ? "no window" : Native.ClassOf(root));
+
+                    Session s;
+                    try
+                    {
+                        s = Session.Start(c, cfg, ThreeSplits, Ids("A", "B", "C"), 1, Ids("A", "B", "C"), null, true);
+                    }
+                    catch (BlockedException e)
+                    {
+                        counts["launch failed"]++;
+                        c.Note(batch + ", launch " + i + " failed: " + e.Message);
+                        if (++failedInRow >= 3) break;
+                        continue;
+                    }
+                    failedInRow = 0;
+                    launches++;
+                    appeared = s.FirstRect;
+
+                    var snap = s.Snap();
+                    var p = StackOf(snap);
+                    var shape = p == null || p.Bottom != "C" ? "other" : "C split " + p.Top;
+                    counts[shape]++;
+                    var inside = pos.X >= s.FirstRect.X && pos.X < s.FirstRect.Right && pos.Y >= s.FirstRect.Y && pos.Y < s.FirstRect.Bottom;
+                    if (inside) overIt++;
+                    if (s.FirstForeground) foreground++;
+                    var detail = batch + ", launch " + i + ": " + shape + "; pointer " + pos + (inside ? " over" : " outside") +
+                                 " the window, which appeared at " + s.FirstRect + " after " + s.FirstMs + " ms" +
+                                 (s.FirstForeground ? " in the foreground" : " not in the foreground") + "; " + snap.Describe();
+                    Log.W("  " + detail);
+                    if (shape != "C split B") c.Note(detail);
+                }
+
+                var tally = string.Join(", ", RaceShapes.Select(k => k + ": " + counts[k]));
+                var conditions = "the pointer was over the window when it appeared in " + overIt + " of " + launches +
+                                 " launches, and Terminal was in the foreground then in " + foreground + "; before each launch the pointer was over " +
+                                 string.Join("/", under);
+                c.Note(batch + ": " + tally + "; " + conditions);
+                c.Add(batch + ": which pane the third action split", "INFO", "B, in each of " + RaceLaunches + " launches", tally + " (" + conditions + ")");
+            }
         }
     }
 }
