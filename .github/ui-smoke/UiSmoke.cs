@@ -1122,6 +1122,7 @@ namespace UiSmoke
             }, 20000, 250))
             {
                 c.Shot("layout-not-ready");
+                try { Uia.Dump(s.Pid, Path.Combine(H.OutDir, "uia-dump-" + c.Id + "-" + c.Launches + ".txt")); } catch (Exception e) { Log.W("UIA dump failed: " + e.Message); }
                 throw new BlockedException("Terminal did not show " + tabs + " tab(s) with panes [" + string.Join(",", terms) + "]: " + (snap == null ? "no snapshot" : snap.Describe()));
             }
             H.Sleep(500);
