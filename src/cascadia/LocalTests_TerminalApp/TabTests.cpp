@@ -89,6 +89,11 @@ namespace TerminalAppLocalTests
         TEST_METHOD(MovePaneWholeTreeKeepsSplitRatios);
         TEST_METHOD(BuildStartupActionsKeepsSplitRatios);
 
+        TEST_METHOD(SplitterDragResizesSplit);
+        TEST_METHOD(SplitterDragClampsToMinimumSize);
+        TEST_METHOD(SplitterDragOnlyResizesOwningSplit);
+        TEST_METHOD(SplitterFollowsPaneTreeChanges);
+
         TEST_METHOD(NextMRUTab);
         TEST_METHOD(VerifyCommandPaletteTabSwitcherOrder);
 
@@ -1257,6 +1262,218 @@ namespace TerminalAppLocalTests
             VERIFY_IS_TRUE(SplitRatioIs(paneSplits[1].SplitSize(), 0.6f));
             VERIFY_IS_TRUE(SplitRatioIs(paneSplits[2].SplitSize(), 0.7f));
             VERIFY_IS_TRUE(SplitRatioIs(paneSplits[3].SplitSize(), 0.3f));
+        });
+    }
+
+    void TabTests::SplitterDragResizesSplit()
+    {
+        auto page = _commonSetup();
+        VERIFY_IS_NOT_NULL(page);
+
+        Log::Comment(L"Create nested splits with non-default ratios");
+        _createNestedSplitTree(page);
+
+        TestOnUIThread([&page]() {
+            auto tab = page->_GetTabImpl(page->_tabs.GetAt(0));
+            const auto& root{ tab->_rootPane };
+
+            Log::Comment(L"Drag the horizontal splitter to a quarter of a pane that is 1000 DIPs tall");
+            VERIFY_IS_TRUE(root->_ResizeFromSplitterDrag(250.f, 1000.f));
+            VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, 0.25f));
+
+            Log::Comment(L"The grid definitions follow the new ratio");
+            VERIFY_ARE_EQUAL(2u, root->_root.RowDefinitions().Size());
+            VERIFY_IS_TRUE(std::abs(root->_root.RowDefinitions().GetAt(0).Height().Value - 25.0) < 0.1);
+            VERIFY_IS_TRUE(std::abs(root->_root.RowDefinitions().GetAt(1).Height().Value - 75.0) < 0.1);
+
+            Log::Comment(L"Drag it again, from the other direction");
+            VERIFY_IS_TRUE(root->_ResizeFromSplitterDrag(800.f, 1000.f));
+            VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, 0.8f));
+
+            Log::Comment(L"A vertical splitter uses the position along its own direction");
+            const auto& topRow{ root->_firstChild };
+            VERIFY_IS_TRUE(topRow->_ResizeFromSplitterDrag(600.f, 1200.f));
+            VERIFY_IS_TRUE(SplitRatioIs(topRow->_desiredSplitPosition, 0.5f));
+            VERIFY_ARE_EQUAL(2u, topRow->_root.ColumnDefinitions().Size());
+            VERIFY_IS_TRUE(std::abs(topRow->_root.ColumnDefinitions().GetAt(0).Width().Value - 50.0) < 0.1);
+
+            Log::Comment(L"Leaves and panes without a size can't be resized");
+            VERIFY_IS_FALSE(topRow->_firstChild->_ResizeFromSplitterDrag(10.f, 100.f));
+            VERIFY_IS_FALSE(root->_ResizeFromSplitterDrag(10.f, 0.f));
+            VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, 0.8f));
+        });
+    }
+
+    void TabTests::SplitterDragClampsToMinimumSize()
+    {
+        auto page = _commonSetup();
+        VERIFY_IS_NOT_NULL(page);
+
+        Log::Comment(L"Create nested splits with non-default ratios");
+        _createNestedSplitTree(page);
+
+        TestOnUIThread([&page]() {
+            auto tab = page->_GetTabImpl(page->_tabs.GetAt(0));
+            const auto& root{ tab->_rootPane };
+            const auto& topRow{ root->_firstChild };
+            constexpr auto total = 1000.f;
+
+            Log::Comment(L"Dragging a horizontal splitter beyond either end keeps the minimum height of the children");
+            const auto firstMinHeight = root->_firstChild->_GetMinSize().Height;
+            const auto secondMinHeight = root->_secondChild->_GetMinSize().Height;
+            VERIFY_IS_TRUE(root->_ResizeFromSplitterDrag(-50.f, total));
+            VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, firstMinHeight / total));
+            VERIFY_IS_TRUE(root->_ResizeFromSplitterDrag(total + 50.f, total));
+            VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, 1.f - secondMinHeight / total));
+
+            Log::Comment(L"Dragging a vertical splitter beyond either end keeps the minimum width of the children");
+            const auto firstMinWidth = topRow->_firstChild->_GetMinSize().Width;
+            const auto secondMinWidth = topRow->_secondChild->_GetMinSize().Width;
+            VERIFY_IS_TRUE(topRow->_ResizeFromSplitterDrag(-50.f, total));
+            VERIFY_IS_TRUE(SplitRatioIs(topRow->_desiredSplitPosition, firstMinWidth / total));
+            VERIFY_IS_TRUE(topRow->_ResizeFromSplitterDrag(total + 50.f, total));
+            VERIFY_IS_TRUE(SplitRatioIs(topRow->_desiredSplitPosition, 1.f - secondMinWidth / total));
+
+            Log::Comment(L"A position inside of the allowed range is used as it is");
+            VERIFY_IS_TRUE(topRow->_ResizeFromSplitterDrag(500.f, total));
+            VERIFY_IS_TRUE(SplitRatioIs(topRow->_desiredSplitPosition, 0.5f));
+        });
+    }
+
+    void TabTests::SplitterDragOnlyResizesOwningSplit()
+    {
+        auto page = _commonSetup();
+        VERIFY_IS_NOT_NULL(page);
+
+        Log::Comment(L"Create nested splits with non-default ratios");
+        _createNestedSplitTree(page);
+
+        TestOnUIThread([&page]() {
+            auto tab = page->_GetTabImpl(page->_tabs.GetAt(0));
+            const auto& root{ tab->_rootPane };
+            const auto& topRow{ root->_firstChild };
+            const auto& bottomRow{ root->_secondChild };
+
+            Log::Comment(L"Drag the splitter of the top row");
+            VERIFY_IS_TRUE(topRow->_ResizeFromSplitterDrag(500.f, 1000.f));
+            VERIFY_IS_TRUE(SplitRatioIs(topRow->_desiredSplitPosition, 0.5f));
+            VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, 0.4f), L"The horizontal split didn't change");
+            VERIFY_IS_TRUE(SplitRatioIs(bottomRow->_desiredSplitPosition, 0.7f), L"The bottom row didn't change");
+
+            Log::Comment(L"Drag the splitter of the bottom row");
+            VERIFY_IS_TRUE(bottomRow->_ResizeFromSplitterDrag(900.f, 1000.f));
+            VERIFY_IS_TRUE(SplitRatioIs(bottomRow->_desiredSplitPosition, 0.9f));
+            VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, 0.4f), L"The horizontal split didn't change");
+            VERIFY_IS_TRUE(SplitRatioIs(topRow->_desiredSplitPosition, 0.5f), L"The top row didn't change");
+
+            Log::Comment(L"Drag the splitter of the root");
+            VERIFY_IS_TRUE(root->_ResizeFromSplitterDrag(700.f, 1000.f));
+            VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, 0.7f));
+            VERIFY_IS_TRUE(SplitRatioIs(topRow->_desiredSplitPosition, 0.5f), L"The top row didn't change");
+            VERIFY_IS_TRUE(SplitRatioIs(bottomRow->_desiredSplitPosition, 0.9f), L"The bottom row didn't change");
+
+            Log::Comment(L"The new ratios are what gets serialized for the layout");
+            const auto actions = root->BuildStartupActions(0, 1, BuildStartupKind::Content).args;
+            std::vector<SplitPaneArgs> splits;
+            for (const auto& action : actions)
+            {
+                if (const auto splitArgs{ action.Args().try_as<SplitPaneArgs>() })
+                {
+                    splits.push_back(splitArgs);
+                }
+            }
+            VERIFY_IS_TRUE(splits.size() == 3);
+            VERIFY_IS_TRUE(SplitRatioIs(splits[0].SplitSize(), 0.3f));
+            VERIFY_IS_TRUE(SplitRatioIs(splits[1].SplitSize(), 0.5f));
+            VERIFY_IS_TRUE(SplitRatioIs(splits[2].SplitSize(), 0.1f));
+        });
+    }
+
+    void TabTests::SplitterFollowsPaneTreeChanges()
+    {
+        auto page = _commonSetup();
+        VERIFY_IS_NOT_NULL(page);
+
+        Log::Comment(L"Create nested splits");
+        _createNestedSplitTree(page);
+
+        // Every split pane has one splitter on top of its two children, in the
+        // cell of the second child and in the direction of its split. Leaves
+        // have none.
+        const auto verifySplitters = [](const std::shared_ptr<Pane>& root) {
+            root->WalkTree([](const auto& pane) {
+                const auto children{ pane->_root.Children() };
+                if (pane->_IsLeaf())
+                {
+                    VERIFY_ARE_EQUAL(1u, children.Size());
+                    return;
+                }
+
+                VERIFY_ARE_EQUAL(3u, children.Size());
+                VERIFY_IS_TRUE(static_cast<bool>(pane->_splitter));
+                uint32_t index{ 0 };
+                VERIFY_IS_TRUE(children.IndexOf(pane->_splitter, index));
+                VERIFY_ARE_EQUAL(2u, index);
+                if (pane->_splitState == SplitState::Vertical)
+                {
+                    VERIFY_ARE_EQUAL(1, Grid::GetColumn(pane->_splitter));
+                    VERIFY_ARE_EQUAL(0, Grid::GetRow(pane->_splitter));
+                }
+                else
+                {
+                    VERIFY_ARE_EQUAL(0, Grid::GetColumn(pane->_splitter));
+                    VERIFY_ARE_EQUAL(1, Grid::GetRow(pane->_splitter));
+                }
+            });
+        };
+
+        TestOnUIThread([&]() {
+            auto tab = page->_GetTabImpl(page->_tabs.GetAt(0));
+            Log::Comment(L"After splitting");
+            verifySplitters(tab->_rootPane);
+
+            Log::Comment(L"Toggle the orientation of the split that holds the focused pane");
+            VERIFY_IS_TRUE(tab->_rootPane->ToggleSplitOrientation());
+            VERIFY_IS_TRUE(tab->_rootPane->_firstChild->_splitState == SplitState::Horizontal);
+            verifySplitters(tab->_rootPane);
+        });
+        Sleep(250);
+
+        TestOnUIThread([&]() {
+            auto tab = page->_GetTabImpl(page->_tabs.GetAt(0));
+
+            Log::Comment(L"Zoom the focused pane. Its parent doesn't show its children, or its splitter");
+            ActionEventArgs eventArgs{};
+            page->_HandleTogglePaneZoom(nullptr, eventArgs);
+            VERIFY_IS_TRUE(tab->IsZoomed());
+            VERIFY_ARE_EQUAL(0u, tab->_rootPane->_firstChild->_root.Children().Size());
+            VERIFY_ARE_EQUAL(3u, tab->_rootPane->_root.Children().Size());
+        });
+        Sleep(250);
+
+        TestOnUIThread([&]() {
+            auto tab = page->_GetTabImpl(page->_tabs.GetAt(0));
+
+            Log::Comment(L"Unzoom, which brings the splitter back");
+            ActionEventArgs eventArgs{};
+            page->_HandleTogglePaneZoom(nullptr, eventArgs);
+            VERIFY_IS_FALSE(tab->IsZoomed());
+            verifySplitters(tab->_rootPane);
+        });
+        Sleep(250);
+
+        TestOnUIThread([&]() {
+            Log::Comment(L"Close the focused pane, which turns its parent into a leaf");
+            ActionEventArgs eventArgs{};
+            page->_HandleClosePane(nullptr, eventArgs);
+        });
+        Sleep(250);
+
+        TestOnUIThread([&]() {
+            auto tab = page->_GetTabImpl(page->_tabs.GetAt(0));
+            VERIFY_ARE_EQUAL(3, tab->GetLeafPaneCount());
+            VERIFY_IS_TRUE(tab->_rootPane->_firstChild->_IsLeaf());
+            verifySplitters(tab->_rootPane);
         });
     }
 

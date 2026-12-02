@@ -235,6 +235,9 @@ private:
     winrt::Windows::UI::Xaml::Controls::Grid _root{};
     winrt::Windows::UI::Xaml::Controls::Border _borderFirst{};
     winrt::Windows::UI::Xaml::Controls::Border _borderSecond{};
+    // Invisible element on top of the boundary between our children that
+    // resizes the split when dragged. Only parent panes have one in their _root.
+    winrt::Windows::UI::Xaml::Controls::Border _splitter{ nullptr };
 
     PaneResources _themeResources;
 
@@ -256,6 +259,22 @@ private:
     winrt::Windows::UI::Xaml::UIElement::GotFocus_revoker _gotFocusRevoker;
     winrt::Windows::UI::Xaml::UIElement::LostFocus_revoker _lostFocusRevoker;
     winrt::TerminalApp::IPaneContent::CloseRequested_revoker _closeRequestedRevoker;
+
+    winrt::Windows::UI::Xaml::UIElement::PointerEntered_revoker _splitterPointerEnteredRevoker;
+    winrt::Windows::UI::Xaml::UIElement::PointerExited_revoker _splitterPointerExitedRevoker;
+    winrt::Windows::UI::Xaml::UIElement::PointerPressed_revoker _splitterPointerPressedRevoker;
+    winrt::Windows::UI::Xaml::UIElement::PointerMoved_revoker _splitterPointerMovedRevoker;
+    winrt::Windows::UI::Xaml::UIElement::PointerReleased_revoker _splitterPointerReleasedRevoker;
+    winrt::Windows::UI::Xaml::UIElement::PointerCanceled_revoker _splitterPointerCanceledRevoker;
+    winrt::Windows::UI::Xaml::UIElement::PointerCaptureLost_revoker _splitterPointerCaptureLostRevoker;
+    winrt::Windows::UI::Xaml::UIElement::Tapped_revoker _splitterTappedRevoker;
+    winrt::Windows::UI::Xaml::FrameworkElement::Unloaded_revoker _splitterUnloadedRevoker;
+    // The pointer that is dragging the splitter, if any.
+    std::optional<uint32_t> _splitterDragPointerId;
+    // Whether the window's cursor is currently replaced with a resize cursor,
+    // and the cursor to put back when it no longer is.
+    bool _splitterCursorOverridden{ false };
+    winrt::Windows::UI::Core::CoreCursor _splitterSavedCursor{ nullptr };
 
     Borders _borders{ Borders::None };
 
@@ -282,6 +301,16 @@ private:
     winrt::Windows::UI::Xaml::Media::SolidColorBrush _ComputeBorderColor();
 
     bool _Resize(const winrt::Microsoft::Terminal::Settings::Model::ResizeDirection& direction);
+
+    void _UpdateSplitter();
+    bool _ResizeFromSplitterDrag(const float positionInRoot, const float totalSize);
+    void _SetSplitterCursor(const bool resize);
+    void _SplitterPointerEnteredHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e);
+    void _SplitterPointerExitedHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e);
+    void _SplitterPointerPressedHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e);
+    void _SplitterPointerMovedHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e);
+    void _SplitterPointerEndedHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e);
+    void _SplitterUnloadedHandler(const winrt::Windows::Foundation::IInspectable& sender, const winrt::Windows::UI::Xaml::RoutedEventArgs& e);
 
     std::shared_ptr<Pane> _FindParentOfPane(const std::shared_ptr<Pane> pane);
     std::pair<PanePoint, PanePoint> _GetOffsetsForPane(const PanePoint parentOffset) const;

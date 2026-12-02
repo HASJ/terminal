@@ -17,6 +17,9 @@ using namespace winrt::TerminalApp;
 
 static const int PaneBorderSize = 2;
 static const int CombinedPaneBorderSize = 2 * PaneBorderSize;
+// The size, in DIPs, of the area around the boundary between two panes that
+// can be dragged to resize them.
+static const double PaneSplitterSize = 8;
 
 // WARNING: Don't do this! This won't work
 //   Duration duration{ std::chrono::milliseconds{ 200 } };
@@ -288,6 +291,232 @@ bool Pane::_Resize(const ResizeDirection& direction)
     _CreateRowColDefinitions();
 
     return true;
+}
+
+// Method Description:
+// - Moves the separator between our children to the given position, which is
+//   the offset of the pointer from the origin of our _root while the splitter
+//   is dragged. This does the same as _Resize does for the keyboard: the new
+//   position can't make a child smaller than its minimum size, and the grid
+//   definitions are rebuilt for it.
+// Arguments:
+// - positionInRoot: the position along the split direction in DIPs, relative
+//   to the top left corner of our _root
+// - totalSize: the size of our _root along the split direction in DIPs
+// Return Value:
+// - false if we're not a split or have no size to relate the position to, else true.
+bool Pane::_ResizeFromSplitterDrag(const float positionInRoot, const float totalSize)
+{
+    if (_IsLeaf() || totalSize <= 0)
+    {
+        return false;
+    }
+
+    const auto changeWidth = _splitState == SplitState::Vertical;
+    _desiredSplitPosition = _ClampSplitPosition(changeWidth, positionInRoot / totalSize, totalSize);
+
+    _CreateRowColDefinitions();
+
+    return true;
+}
+
+// Method Description:
+// - Makes sure that a split pane has exactly one splitter in its _root, on top
+//   of its children and centered on the boundary between them, and that other
+//   panes have none. Does nothing for a leaf that never had a splitter.
+// - This has to be called after the children are (re)added to _root and after
+//   our split state changed. A Grid::Children().Clear() removes the splitter
+//   as well, so it's added back here.
+void Pane::_UpdateSplitter()
+{
+    if (_IsLeaf() && !_splitter)
+    {
+        return;
+    }
+
+    auto children = _root.Children();
+    uint32_t index{ 0 };
+    const auto attached = _splitter && children.IndexOf(_splitter, index);
+
+    if (_IsLeaf())
+    {
+        if (attached)
+        {
+            children.RemoveAt(index);
+        }
+        _splitterDragPointerId.reset();
+        _SetSplitterCursor(false);
+        return;
+    }
+
+    if (!_splitter)
+    {
+        _splitter = Controls::Border{};
+        // An element without a background doesn't receive pointer input, so
+        // give it a transparent one to keep it invisible.
+        _splitter.Background(Media::SolidColorBrush{ winrt::Windows::UI::Colors::Transparent() });
+
+        _splitterPointerEnteredRevoker = _splitter.PointerEntered(winrt::auto_revoke, { this, &Pane::_SplitterPointerEnteredHandler });
+        _splitterPointerExitedRevoker = _splitter.PointerExited(winrt::auto_revoke, { this, &Pane::_SplitterPointerExitedHandler });
+        _splitterPointerPressedRevoker = _splitter.PointerPressed(winrt::auto_revoke, { this, &Pane::_SplitterPointerPressedHandler });
+        _splitterPointerMovedRevoker = _splitter.PointerMoved(winrt::auto_revoke, { this, &Pane::_SplitterPointerMovedHandler });
+        _splitterPointerReleasedRevoker = _splitter.PointerReleased(winrt::auto_revoke, { this, &Pane::_SplitterPointerEndedHandler });
+        _splitterPointerCanceledRevoker = _splitter.PointerCanceled(winrt::auto_revoke, { this, &Pane::_SplitterPointerEndedHandler });
+        _splitterPointerCaptureLostRevoker = _splitter.PointerCaptureLost(winrt::auto_revoke, { this, &Pane::_SplitterPointerEndedHandler });
+        // Don't let a click on the splitter bubble up to the borders of our
+        // parents, which would move the focus.
+        _splitterTappedRevoker = _splitter.Tapped(winrt::auto_revoke, [](auto&&, auto&& e) { e.Handled(true); });
+        _splitterUnloadedRevoker = _splitter.Unloaded(winrt::auto_revoke, { this, &Pane::_SplitterUnloadedHandler });
+    }
+
+    // The splitter has to be the last child to be above our two panes.
+    if (!attached || index + 1 != children.Size())
+    {
+        if (attached)
+        {
+            children.RemoveAt(index);
+        }
+        children.Append(_splitter);
+    }
+
+    // The splitter sits in the cell of the second child, and sticks out of it
+    // by half of its size to be centered on the boundary.
+    _splitter.Visibility(winrt::Windows::UI::Xaml::Visibility::Visible);
+    if (_splitState == SplitState::Vertical)
+    {
+        Controls::Grid::SetColumn(_splitter, 1);
+        Controls::Grid::SetRow(_splitter, 0);
+        _splitter.HorizontalAlignment(HorizontalAlignment::Left);
+        _splitter.VerticalAlignment(VerticalAlignment::Stretch);
+        _splitter.Width(PaneSplitterSize);
+        _splitter.Height(NAN);
+        _splitter.Margin(ThicknessHelper::FromLengths(-PaneSplitterSize / 2, 0, 0, 0));
+    }
+    else
+    {
+        Controls::Grid::SetColumn(_splitter, 0);
+        Controls::Grid::SetRow(_splitter, 1);
+        _splitter.HorizontalAlignment(HorizontalAlignment::Stretch);
+        _splitter.VerticalAlignment(VerticalAlignment::Top);
+        _splitter.Width(NAN);
+        _splitter.Height(PaneSplitterSize);
+        _splitter.Margin(ThicknessHelper::FromLengths(0, -PaneSplitterSize / 2, 0, 0));
+    }
+}
+
+// Method Description:
+// - Replaces the cursor of the window with a resize cursor that matches our
+//   split direction, or puts back the cursor that was replaced.
+// - Windows.UI.Xaml has no per-element cursor, so this changes the one of the
+//   CoreWindow.
+void Pane::_SetSplitterCursor(const bool resize)
+{
+    if (resize == _splitterCursorOverridden)
+    {
+        return;
+    }
+
+    const auto window = CoreWindow::GetForCurrentThread();
+    if (!window)
+    {
+        return;
+    }
+
+    if (resize)
+    {
+        _splitterSavedCursor = window.PointerCursor();
+        window.PointerCursor(CoreCursor{ _splitState == SplitState::Vertical ? CoreCursorType::SizeWestEast : CoreCursorType::SizeNorthSouth, 0 });
+    }
+    else
+    {
+        window.PointerCursor(_splitterSavedCursor ? _splitterSavedCursor : CoreCursor{ CoreCursorType::Arrow, 0 });
+        _splitterSavedCursor = nullptr;
+    }
+    _splitterCursorOverridden = resize;
+}
+
+void Pane::_SplitterPointerEnteredHandler(const winrt::Windows::Foundation::IInspectable& /*sender*/, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& /*e*/)
+{
+    _SetSplitterCursor(true);
+}
+
+void Pane::_SplitterPointerExitedHandler(const winrt::Windows::Foundation::IInspectable& /*sender*/, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& /*e*/)
+{
+    // While dragging, the cursor stays until the drag ends.
+    if (!_splitterDragPointerId)
+    {
+        _SetSplitterCursor(false);
+    }
+}
+
+// Method Description:
+// - Starts a drag of the splitter with the left mouse button, or with a touch
+//   or pen contact, which are reported as the left button as well.
+void Pane::_SplitterPointerPressedHandler(const winrt::Windows::Foundation::IInspectable& /*sender*/, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e)
+{
+    if (_splitterDragPointerId || !e.GetCurrentPoint(_splitter).Properties().IsLeftButtonPressed())
+    {
+        return;
+    }
+
+    if (_splitter.CapturePointer(e.Pointer()))
+    {
+        _splitterDragPointerId = e.Pointer().PointerId();
+        _SetSplitterCursor(true);
+        e.Handled(true);
+    }
+}
+
+void Pane::_SplitterPointerMovedHandler(const winrt::Windows::Foundation::IInspectable& /*sender*/, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e)
+{
+    if (!_splitterDragPointerId || *_splitterDragPointerId != e.Pointer().PointerId())
+    {
+        return;
+    }
+
+    const auto position = e.GetCurrentPoint(_root).Position();
+    if (_splitState == SplitState::Vertical)
+    {
+        _ResizeFromSplitterDrag(position.X, gsl::narrow_cast<float>(_root.ActualWidth()));
+    }
+    else
+    {
+        _ResizeFromSplitterDrag(position.Y, gsl::narrow_cast<float>(_root.ActualHeight()));
+    }
+    e.Handled(true);
+}
+
+// Method Description:
+// - Ends the drag of the splitter. This is used for the release and the
+//   cancellation of the pointer, and for when something else took the capture.
+void Pane::_SplitterPointerEndedHandler(const winrt::Windows::Foundation::IInspectable& /*sender*/, const winrt::Windows::UI::Xaml::Input::PointerRoutedEventArgs& e)
+{
+    if (!_splitterDragPointerId || *_splitterDragPointerId != e.Pointer().PointerId())
+    {
+        return;
+    }
+
+    // Reset first, because releasing the capture raises PointerCaptureLost,
+    // which ends up here again.
+    _splitterDragPointerId.reset();
+    _splitter.ReleasePointerCaptures();
+
+    // The pointer can be somewhere else than over the splitter when the drag
+    // ends. Then the exit was skipped while we were dragging.
+    const auto position = e.GetCurrentPoint(_splitter).Position();
+    if (position.X < 0 || position.Y < 0 || position.X >= _splitter.ActualWidth() || position.Y >= _splitter.ActualHeight())
+    {
+        _SetSplitterCursor(false);
+    }
+}
+
+// Method Description:
+// - The splitter left the visual tree, so there can't be an exit event for it
+//   anymore. Don't leave the resize cursor behind.
+void Pane::_SplitterUnloadedHandler(const winrt::Windows::Foundation::IInspectable& /*sender*/, const winrt::Windows::UI::Xaml::RoutedEventArgs& /*e*/)
+{
+    _splitterDragPointerId.reset();
+    _SetSplitterCursor(false);
 }
 
 // Method Description:
@@ -1477,6 +1706,8 @@ void Pane::_CloseChild(const bool closeFirst)
         // what our active control is, we won't technically be a "leaf", and
         // GetTerminalControl will return null.
         _splitState = SplitState::None;
+        // We're a leaf now, so there's no boundary left to drag.
+        _UpdateSplitter();
 
         // re-attach our handler for the control's GotFocus event.
         if (control)
@@ -1645,6 +1876,15 @@ void Pane::_CloseChildRoutine(const bool closeFirst)
     // Remove both children from the grid
     _borderFirst.Child(nullptr);
     _borderSecond.Child(nullptr);
+
+    // The row/column definitions are replaced for the animation, so the
+    // splitter can't be at the boundary. _CloseChild will rebuild it.
+    if (_splitter)
+    {
+        _splitter.Visibility(winrt::Windows::UI::Xaml::Visibility::Collapsed);
+        _splitterDragPointerId.reset();
+        _SetSplitterCursor(false);
+    }
 
     if (_splitState == SplitState::Vertical)
     {
@@ -1900,6 +2140,7 @@ Borders Pane::_GetCommonBorders()
 // - Sets the row/column of our child UI elements, to match our current split type.
 // - In case the split definition or parent borders were changed, this recursively
 //   updates the children as well.
+// - Also makes sure that our splitter matches our split state.
 // Arguments:
 // - <none>
 // Return Value:
@@ -1931,6 +2172,7 @@ void Pane::_ApplySplitDefinitions()
         _secondChild->_ApplySplitDefinitions();
     }
     _UpdateBorders();
+    _UpdateSplitter();
 }
 
 // Method Description:
@@ -2389,7 +2631,7 @@ void Pane::Maximize(std::shared_ptr<Pane> zoomedPane)
         {
             // When we're zooming the pane, we'll need to remove it from our UI
             // tree. Easy way: just remove both children. We'll re-attach both
-            // when we un-zoom.
+            // when we un-zoom. Clearing also removes our splitter.
             _root.Children().Clear();
             _borderFirst.Child(nullptr);
             _borderSecond.Child(nullptr);
@@ -2431,6 +2673,9 @@ void Pane::Restore(std::shared_ptr<Pane> zoomedPane)
             _root.Children().Append(_borderFirst);
             _root.Children().Append(_borderSecond);
         }
+
+        // Add the splitter back on top of our children, if it was removed.
+        _UpdateSplitter();
 
         // Always recurse into both children. If the (un)zoomed pane was one of
         // our direct children, we'll still want to update its borders.
