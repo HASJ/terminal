@@ -6228,7 +6228,8 @@ namespace winrt::TerminalApp::implementation
             //  * We'll get a TabDroppedOutside to indicate that this tab was
             //    dropped _not_ on a TabView.
             //    * This will be handled by _onTabDroppedOutside, which will
-            //      raise a MoveContent (to a new window) event.
+            //      raise a MoveContent (to a new window) event, unless the
+            //      drag was cancelled with Esc.
         }
     }
 
@@ -6356,6 +6357,19 @@ namespace winrt::TerminalApp::implementation
     void TerminalPage::_onTabDroppedOutside(winrt::IInspectable /*sender*/,
                                             winrt::MUX::Controls::TabViewTabDroppedOutsideEventArgs /*e*/)
     {
+        // The TabView raises this whenever the drag is completed without a drop
+        // target, and a drag that's cancelled with Esc is completed like that
+        // too, with nothing in the event to tell them apart. A cancelled drag
+        // has to leave the tab where it is (and _TabDragCompleted goes back to
+        // the tab that was selected before, if hovering over another one had
+        // selected it), so don't tear it out into a new window. Esc is still
+        // down when the completion events run: they follow right after the key
+        // press that cancelled the drag. Whatever is dropped doesn't involve Esc.
+        if (GetAsyncKeyState(VK_ESCAPE) & 0x8000)
+        {
+            return;
+        }
+
         // Get the current pointer point from the CoreWindow
         const auto& pointerPoint{ CoreWindow::GetForCurrentThread().PointerPosition() };
 
