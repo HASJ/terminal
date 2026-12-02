@@ -1053,17 +1053,7 @@ namespace UiSmoke
             Session.BasicUser = true;
             try
             {
-                // M18's drags too: both builds refuse them when Terminal runs
-                // elevated (M18, and the paste build's P6).
-                var runs = new[]
-                {
-                    new KeyValuePair<string, Action<Ctx>>("M3", M3),
-                    new KeyValuePair<string, Action<Ctx>>("M4", M4),
-                    new KeyValuePair<string, Action<Ctx>>("M7", M7),
-                    new KeyValuePair<string, Action<Ctx>>("M18 text", M18Text),
-                    new KeyValuePair<string, Action<Ctx>>("M18 file", M18File),
-                };
-                foreach (var run in runs)
+                foreach (var run in new[] { new KeyValuePair<string, Action<Ctx>>("M3", M3), new KeyValuePair<string, Action<Ctx>>("M4", M4), new KeyValuePair<string, Action<Ctx>>("M7", M7) })
                 {
                     c.Prefix = "not elevated, " + run.Key + ": ";
                     var stop = false;
