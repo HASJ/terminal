@@ -1760,6 +1760,26 @@ namespace UiSmoke
             Log.W("  note: " + s);
         }
 
+        // Runs another build's checks on this one, to tell a regression from
+        // what the build it was made from does too: what they record passes
+        // or fails by the other build's expectation, so it becomes INFO.
+        public void AsControl(string otherBuild, Action body)
+        {
+            var from = R.Checks.Count;
+            try
+            {
+                body();
+            }
+            finally
+            {
+                foreach (var k in R.Checks.Skip(from).Where(k => k.Verdict == "PASS" || k.Verdict == "FAIL"))
+                {
+                    k.Observed = "(" + k.Verdict + " by the " + otherBuild + " build's expectation) " + k.Observed;
+                    k.Verdict = "INFO";
+                }
+            }
+        }
+
         public string Save(Bitmap bmp, string label)
         {
             var name = Id + "-" + (++_shot).ToString("00") + "-" + new string(label.Select(ch => char.IsLetterOrDigit(ch) || ch == '-' ? ch : '-').ToArray()) + ".png";
@@ -1890,7 +1910,8 @@ namespace UiSmoke
             r.Ms = sw.ElapsedMilliseconds;
             r.Verdict = r.Checks.Any(x => x.Verdict == "FAIL") ? "FAIL" :
                         r.Checks.Any(x => x.Verdict == "BLOCKED") ? "BLOCKED" :
-                        r.Checks.Any(x => x.Verdict == "PASS") ? "PASS" : "BLOCKED";
+                        r.Checks.Any(x => x.Verdict == "PASS") ? "PASS" :
+                        r.Checks.Any(x => x.Verdict == "INFO") ? "INFO" : "BLOCKED";
             if (r.Checks.Count == 0) r.Checks.Add(new Check { Name = "harness", Verdict = "BLOCKED", Expected = "checks", Observed = "the scenario recorded no checks" });
             Log.W("=== " + sc.Id + " " + r.Verdict + " (" + r.Ms / 1000 + " s)");
 
@@ -1931,10 +1952,10 @@ namespace UiSmoke
 
             var md = new StringBuilder();
             md.Append("### UI smoke test: " + H.Build + " build\n\n");
-            md.Append("| ID | Scenario | Verdict | Checks that did not pass |\n|---|---|---|---|\n");
+            md.Append("| ID | Scenario | Verdict | Checks that did not pass, and what controls saw |\n|---|---|---|---|\n");
             foreach (var r in results)
             {
-                var bad = r.Checks.Where(k => k.Verdict == "FAIL" || k.Verdict == "BLOCKED").Select(k => "**" + k.Verdict + "** " + k.Name + ": expected " + k.Expected + "; observed " + k.Observed);
+                var bad = r.Checks.Where(k => k.Verdict != "PASS").Select(k => "**" + k.Verdict + "** " + k.Name + ": expected " + k.Expected + "; observed " + k.Observed);
                 md.Append("| " + r.Id + " | " + Text.Md(r.Title) + " | " + r.Verdict + " | " + Text.Md(string.Join(" / ", bad)) + " |\n");
             }
             md.Append("\nEnvironment: " + Text.Md(H.EnvText) + "\n");
