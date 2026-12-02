@@ -91,7 +91,8 @@ $desktop = $desktop | Sort-Object -Unique
 $desktopNames = $desktop | ForEach-Object { [IO.Path]::GetFileName($_) }
 $framework = Get-ChildItem -Path (Join-Path $PSHOME 'ref') -Filter *.dll | Where-Object Name -NotIn $desktopNames | ForEach-Object FullName
 $references = @($framework) + @($desktop)
-$sources = @('UiSmoke.cs', 'PasteScenarios.cs', 'MouseScenarios.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$sources = @('UiSmoke.cs') + @(Get-ChildItem -Path $PSScriptRoot -Filter '*Scenarios.cs' | Sort-Object Name | ForEach-Object Name) |
+    ForEach-Object { Join-Path $PSScriptRoot $_ }
 Add-Type -Path $sources -ReferencedAssemblies $references -IgnoreWarnings
 
 $summary = Join-Path $OutDir 'summary.md'

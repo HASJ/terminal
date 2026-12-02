@@ -1,7 +1,7 @@
 // UiSmoke.cs: the UI smoke test of Windows Terminal dev builds.
 //
-// run-ui-smoke.ps1 compiles this file, PasteScenarios.cs and MouseScenarios.cs
-// with Add-Type and calls UiSmoke.Runner.Run on a GitHub Actions runner (see
+// run-ui-smoke.ps1 compiles this file and the *Scenarios.cs files with
+// Add-Type and calls UiSmoke.Runner.Run on a GitHub Actions runner (see
 // .github/workflows/ui-smoke.yml). Never run it on a developer machine: it
 // moves the mouse, types, changes the screen resolution and kills every
 // WindowsTerminal.exe, OpenConsole.exe and probe.exe of the build under test.
