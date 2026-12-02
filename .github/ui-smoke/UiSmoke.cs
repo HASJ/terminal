@@ -154,6 +154,127 @@ namespace UiSmoke
         [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
         [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
         [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr h);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool CreateRestrictedToken(IntPtr existing, uint flags, uint disableCount, SID_AND_ATTRIBUTES[] disable, uint deleteCount, IntPtr delete, uint restrictCount, IntPtr restrict, out IntPtr newToken);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetTokenInformation(IntPtr token, int cls, IntPtr info, int length);
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool ConvertStringSidToSidW(string sid, out IntPtr psid);
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool ConvertSidToStringSidW(IntPtr sid, out IntPtr str);
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string sddl, uint revision, out IntPtr sd, out uint size);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetSecurityDescriptorDacl(IntPtr sd, out bool present, out IntPtr dacl, out bool defaulted);
+        [DllImport("advapi32.dll")] static extern int GetLengthSid(IntPtr sid);
+        [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr h);
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CreateProcessAsUserW(IntPtr token, string app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CreateProcessWithTokenW(IntPtr token, uint logonFlags, string app, StringBuilder cmd, uint flags, IntPtr env, string dir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct SID_AND_ATTRIBUTES
+        {
+            public IntPtr Sid;
+            public uint Attributes;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct STARTUPINFO
+        {
+            public int cb;
+            public string lpReserved, lpDesktop, lpTitle;
+            public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+            public short wShowWindow, cbReserved2;
+            public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct PROCESS_INFORMATION
+        {
+            public IntPtr hProcess, hThread;
+            public int dwProcessId, dwThreadId;
+        }
+
+        static BlockedException TokenError(string what)
+        {
+            return new BlockedException(what + " failed, error " + Marshal.GetLastWin32Error());
+        }
+
+        // Starts `commandLine` with this process's token made into a basic
+        // user's: the Administrators group for deny only, no privileges but
+        // the plain ones, medium integrity, and the user as the owner of what
+        // the process creates. That is the token runas /trustlevel:0x20000 is
+        // meant to give, which it does not on a runner with UAC off. Returns
+        // the pid, and says how it started the process. (In run 46908069419
+        // runas exited 0 and Terminal still ran elevated at high integrity.)
+        public static int StartRestricted(string exe, string commandLine, string dir, out string how)
+        {
+            IntPtr token = IntPtr.Zero, restricted = IntPtr.Zero, admins = IntPtr.Zero, medium = IntPtr.Zero, sd = IntPtr.Zero, userText = IntPtr.Zero;
+            IntPtr label = IntPtr.Zero, user = IntPtr.Zero, owner = IntPtr.Zero, dacl = IntPtr.Zero;
+            try
+            {
+                // TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT
+                if (!OpenProcessToken(GetCurrentProcess(), 0x1 | 0x2 | 0x8 | 0x80, out token)) throw TokenError("OpenProcessToken");
+                if (!ConvertStringSidToSidW("S-1-5-32-544", out admins)) throw TokenError("ConvertStringSidToSid(Administrators)");
+                // DISABLE_MAX_PRIVILEGE | LUA_TOKEN
+                if (!CreateRestrictedToken(token, 0x1 | 0x4, 1, new[] { new SID_AND_ATTRIBUTES { Sid = admins } }, 0, IntPtr.Zero, 0, IntPtr.Zero, out restricted)) throw TokenError("CreateRestrictedToken");
+
+                // TokenIntegrityLevel: a TOKEN_MANDATORY_LABEL of medium, SE_GROUP_INTEGRITY.
+                if (!ConvertStringSidToSidW("S-1-16-8192", out medium)) throw TokenError("ConvertStringSidToSid(medium)");
+                var labelSize = 2 * IntPtr.Size + GetLengthSid(medium);
+                label = Marshal.AllocHGlobal(labelSize);
+                Marshal.WriteIntPtr(label, medium);
+                Marshal.WriteInt32(label, IntPtr.Size, 0x20);
+                if (!SetTokenInformation(restricted, 25, label, labelSize)) throw TokenError("SetTokenInformation(TokenIntegrityLevel)");
+
+                // TokenOwner and TokenDefaultDacl: the user, since the
+                // Administrators group can no longer own or open anything.
+                user = Marshal.AllocHGlobal(256);
+                int len;
+                if (!GetTokenInformation(token, 1, user, 256, out len)) throw TokenError("GetTokenInformation(TokenUser)");
+                var userSid = Marshal.ReadIntPtr(user);
+                owner = Marshal.AllocHGlobal(IntPtr.Size);
+                Marshal.WriteIntPtr(owner, userSid);
+                if (!SetTokenInformation(restricted, 4, owner, IntPtr.Size)) throw TokenError("SetTokenInformation(TokenOwner)");
+                if (!ConvertSidToStringSidW(userSid, out userText)) throw TokenError("ConvertSidToStringSid");
+                uint sdSize;
+                if (!ConvertStringSecurityDescriptorToSecurityDescriptorW("D:(A;;GA;;;" + Marshal.PtrToStringUni(userText) + ")(A;;GA;;;SY)", 1, out sd, out sdSize)) throw TokenError("ConvertStringSecurityDescriptorToSecurityDescriptor");
+                bool present, defaulted;
+                IntPtr acl;
+                if (!GetSecurityDescriptorDacl(sd, out present, out acl, out defaulted)) throw TokenError("GetSecurityDescriptorDacl");
+                dacl = Marshal.AllocHGlobal(IntPtr.Size);
+                Marshal.WriteIntPtr(dacl, acl);
+                if (!SetTokenInformation(restricted, 6, dacl, IntPtr.Size)) throw TokenError("SetTokenInformation(TokenDefaultDacl)");
+
+                var si = new STARTUPINFO { cb = Marshal.SizeOf(typeof(STARTUPINFO)) };
+                PROCESS_INFORMATION pi;
+                if (CreateProcessAsUserW(restricted, exe, new StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, dir, ref si, out pi))
+                {
+                    how = "CreateProcessAsUser with a restricted token";
+                }
+                else
+                {
+                    var asUser = Marshal.GetLastWin32Error();
+                    if (!CreateProcessWithTokenW(restricted, 0, exe, new StringBuilder(commandLine), 0, IntPtr.Zero, dir, ref si, out pi))
+                    {
+                        throw new BlockedException("CreateProcessAsUser failed, error " + asUser + ", and CreateProcessWithToken, error " + Marshal.GetLastWin32Error());
+                    }
+                    how = "CreateProcessWithToken with a restricted token (CreateProcessAsUser failed, error " + asUser + ")";
+                }
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+                return pi.dwProcessId;
+            }
+            finally
+            {
+                foreach (var h in new[] { token, restricted })
+                {
+                    if (h != IntPtr.Zero) CloseHandle(h);
+                }
+                foreach (var p in new[] { admins, medium, sd, userText })
+                {
+                    if (p != IntPtr.Zero) LocalFree(p);
+                }
+                foreach (var p in new[] { label, user, owner, dacl })
+                {
+                    if (p != IntPtr.Zero) Marshal.FreeHGlobal(p);
+                }
+            }
+        }
 
         public static bool IsTopmost(IntPtr hwnd)
         {
@@ -1417,7 +1538,7 @@ namespace UiSmoke
         public IntPtr Hwnd;
         public int Pid;
 
-        // Start Terminal as a basic user (runas /trustlevel:0x20000), without
+        // Start Terminal as a basic user (Native.StartRestricted), without
         // the administrator's rights the harness has.
         public static bool BasicUser;
 
@@ -1502,33 +1623,13 @@ namespace UiSmoke
         {
             if (BasicUser)
             {
-                // runas takes the program and its arguments as one string,
-                // which it cannot quote inside.
-                var line = H.Exe + " " + string.Join(" ", args);
-                if (H.Exe.Contains(' ') || line.Contains('"')) throw new BlockedException("runas /trustlevel cannot start " + line);
-                var rpsi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "runas.exe"))
-                {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    WorkingDirectory = Dir,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                };
-                rpsi.ArgumentList.Add("/trustlevel:0x20000");
-                rpsi.ArgumentList.Add(line);
-                Log.W("launch as a basic user: runas /trustlevel:0x20000 \"" + line + "\"");
-                using (var p = Process.Start(rpsi))
-                {
-                    var output = p.StandardOutput.ReadToEndAsync();
-                    var errors = p.StandardError.ReadToEndAsync();
-                    if (!p.WaitForExit(15000))
-                    {
-                        Log.W("runas did not exit within 15 s");
-                        return;
-                    }
-                    var said = (output.Result + " " + errors.Result).Trim();
-                    if (p.ExitCode != 0 || said.Length > 0) C.Note("runas exit code " + p.ExitCode + (said.Length > 0 ? ": " + said : ""));
-                }
+                // The arguments are split on spaces, so none needs quoting.
+                var line = "\"" + H.Exe + "\" " + string.Join(" ", args);
+                if (args.Any(a => a.Contains('"'))) throw new BlockedException("cannot pass a quote to the basic user's Terminal: " + line);
+                Log.W("launch as a basic user: " + line);
+                string how;
+                var pid = Native.StartRestricted(H.Exe, line, Dir, out how);
+                C.Note("started WindowsTerminal.exe as a basic user (pid " + pid + ") by " + how);
                 return;
             }
             var psi = new ProcessStartInfo(H.Exe) { UseShellExecute = false, WorkingDirectory = Dir };

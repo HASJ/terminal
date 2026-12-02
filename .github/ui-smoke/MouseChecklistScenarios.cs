@@ -1025,7 +1025,7 @@ namespace UiSmoke
                     catch (BlockedException e)
                     {
                         c.Blocked("harness", "the scenario can be set up and observed", e.Message);
-                        stop = e.Message.Contains("elevation") || e.Message.Contains("no new Terminal window");
+                        stop = e.Message.Contains("elevation") || e.Message.Contains("no new Terminal window") || e.Message.Contains("failed, error");
                     }
                     finally
                     {
