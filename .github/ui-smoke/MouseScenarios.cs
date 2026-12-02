@@ -678,9 +678,9 @@ namespace UiSmoke
             }
         }
 
-        static void M12Part(Ctx c, string part)
+        // Where two windows go so that neither covers the other.
+        static void TwoWindowPlaces(out Rc p1, out Rc p2)
         {
-            Rc p1, p2;
             if (H.Work.H >= 900)
             {
                 p1 = new Rc(H.Work.X + 20, H.Work.Y + 20, Math.Min(1100, H.Work.W - 40), 440);
@@ -692,12 +692,16 @@ namespace UiSmoke
                 p1 = new Rc(H.Work.X, H.Work.Y, H.Work.W, hh);
                 p2 = new Rc(H.Work.X, H.Work.Y + H.Work.H / 2 + 10, H.Work.W * 4 / 5, hh);
             }
-            var s = Session.Start(c, MouseCfg(), "new-tab -p A", Ids("A"), 1, Ids("A"), p1);
-            var w1 = s.Hwnd;
+        }
+
+        // Opens a second window of the session's Terminal with a tab of B, at
+        // `place`, and brings it to the front.
+        static IntPtr OpenSecondWindow(Ctx c, Session s, string label, Rc place)
+        {
             var before = H.TermWindows();
             s.Launch("-w", "new", "new-tab", "-p", "B");
             var w2 = s.WaitWindow(before, 20000);
-            s.Place(w2, p2);
+            s.Place(w2, place);
             s.Front(w2);
             if (!H.WaitUntil(() => s.P.Ready("B"), 20000)) throw new BlockedException("probe B did not start");
             Snap b0 = null;
@@ -705,10 +709,22 @@ namespace UiSmoke
             {
                 throw new BlockedException("window 2 did not show B: " + (b0 == null ? "no snapshot" : b0.Describe()));
             }
-            c.Expect(part + ": both windows belong to one process", Native.PidOf(w2) == s.Pid, "pid " + s.Pid, "pid " + Native.PidOf(w2));
+            c.Expect(label + ": both windows belong to one process", Native.PidOf(w2) == s.Pid, "pid " + s.Pid, "pid " + Native.PidOf(w2));
+            return w2;
+        }
+
+        static void M12Part(Ctx c, string part)
+        {
+            Rc p1, p2;
+            TwoWindowPlaces(out p1, out p2);
+            var s = Session.Start(c, MouseCfg(), "new-tab -p A", Ids("A"), 1, Ids("A"), p1);
+            var w1 = s.Hwnd;
+            var w2 = OpenSecondWindow(c, s, part, p2);
+            var b0 = s.Snap(w2);
             c.Shot(part + "-two-windows");
             var pids = Pids(s, "A", "B");
             var a0 = s.Snap(w1);
+            var w2Before = Native.WindowRect(w2);
             Pt target;
             switch (part)
             {
@@ -724,6 +740,12 @@ namespace UiSmoke
             H.WaitUntil(() => Windows() == 1, 4000);
             var n = Windows();
             c.Expect(part + ": window 2 closes", n == 1, "1 window", n + " windows");
+            if (Native.IsWindow(w2) && Native.IsWindowVisible(w2))
+            {
+                // A tab that no window takes is dropped outside, which moves
+                // a window with a single tab to where it was dropped.
+                c.Note(part + ": window 2 is still open, at " + Native.WindowRect(w2) + " (before the drag " + w2Before + "), with " + s.Snap(w2).Describe());
+            }
             var a1 = s.Snap(w1);
             switch (part)
             {
