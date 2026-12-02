@@ -36,7 +36,7 @@ jobs:
           - build: paste
             run-id: '46829997854' # dev/paste-in-line @ 2ae410b7a
           - build: mouse
-            run-id: '46868686013' # dev/tab-split-mouse @ 487f74c62
+            run-id: '46889238604' # dev/tab-split-mouse @ bac92291d
     defaults:
       run:
         shell: pwsh
