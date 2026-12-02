@@ -121,6 +121,19 @@ INewContentArgs Pane::GetTerminalArgsForPane(BuildStartupKind kind) const
 //   created.
 Pane::BuildStartupState Pane::BuildStartupActions(uint32_t currentId, uint32_t nextId, BuildStartupKind kind)
 {
+    // A moved subtree has no hosting tab whose newTab action creates its first
+    // pane. Build the actions the way a tab would, which keeps every split
+    // size relative to the right pane, and then split the first pane off of the
+    // pane that receives the subtree.
+    if (kind == BuildStartupKind::MovePane && !_IsLeaf())
+    {
+        auto state = BuildStartupActions(currentId, nextId, BuildStartupKind::Content);
+        auto first = state.firstPane->BuildStartupActions(currentId, nextId, kind);
+        state.args.insert(state.args.begin(), std::make_move_iterator(first.args.begin()), std::make_move_iterator(first.args.end()));
+        state.panesCreated += first.panesCreated;
+        return state;
+    }
+
     // Normally, if we're a leaf, return an empt set of actions, because the
     // parent pane will build the SplitPane action for us. If we're building
     // actions for a movePane action though, we'll still need to include
@@ -1502,6 +1515,9 @@ void Pane::_CloseChild(const bool closeFirst)
 
         // Steal all the state from our child
         _splitState = remainingChild->_splitState;
+        // The row/column definitions copied below are the child's, so the
+        // split position that goes with them has to come along as well.
+        _desiredSplitPosition = remainingChild->_desiredSplitPosition;
         _firstChild = remainingChild->_firstChild;
         _secondChild = remainingChild->_secondChild;
 

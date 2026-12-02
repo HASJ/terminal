@@ -85,6 +85,10 @@ namespace TerminalAppLocalTests
 
         TEST_METHOD(SwapPanes);
 
+        TEST_METHOD(MovePaneSubtreeKeepsSplitRatios);
+        TEST_METHOD(MovePaneWholeTreeKeepsSplitRatios);
+        TEST_METHOD(BuildStartupActionsKeepsSplitRatios);
+
         TEST_METHOD(NextMRUTab);
         TEST_METHOD(VerifyCommandPaletteTabSwitcherOrder);
 
@@ -113,6 +117,7 @@ namespace TerminalAppLocalTests
         void _initializeTerminalPage(winrt::com_ptr<winrt::TerminalApp::implementation::TerminalPage>& page,
                                      CascadiaSettings initialSettings);
         winrt::com_ptr<winrt::TerminalApp::implementation::TerminalPage> _commonSetup();
+        void _createNestedSplitTree(winrt::com_ptr<winrt::TerminalApp::implementation::TerminalPage>& page);
         winrt::com_ptr<winrt::TerminalApp::implementation::WindowProperties> _windowProperties;
         winrt::com_ptr<winrt::TerminalApp::implementation::ContentManager> _contentManager;
     };
@@ -122,6 +127,13 @@ namespace TerminalAppLocalTests
     {
         const auto result = RunOnUIThread(function);
         VERIFY_SUCCEEDED(result);
+    }
+
+    // Split ratios are stored as floats, and go through 1.0f - size when they
+    // are created from a splitPane size, so don't compare them exactly.
+    static bool SplitRatioIs(const float actual, const float expected)
+    {
+        return std::abs(actual - expected) < 0.001f;
     }
 
     void TabTests::EnsureTestsActivate()
@@ -1044,6 +1056,207 @@ namespace TerminalAppLocalTests
             // Inspect the tree to make sure we swapped
             VERIFY_ARE_EQUAL(fourthId, tab->_rootPane->_secondChild->_secondChild->Id().value());
             VERIFY_ARE_EQUAL(thirdId, tab->_rootPane->_secondChild->_firstChild->Id().value());
+        });
+    }
+
+    // Method Description:
+    // - Builds the following layout in the focused tab. Splitting takes the size
+    //   of the new pane, so the first child of each split gets 1 - size. The
+    //   pane that is focused afterwards is `2`.
+    //   ---------------------
+    //   |  1  |      2      |   <- vertical split, 30/70
+    //   |-------------------|   <- horizontal split, 40/60
+    //   |     3     |   4   |   <- vertical split, 70/30
+    //   ---------------------
+    // Arguments:
+    // - page: the page whose first tab has a single pane
+    void TabTests::_createNestedSplitTree(winrt::com_ptr<winrt::TerminalApp::implementation::TerminalPage>& page)
+    {
+        TestOnUIThread([&]() {
+            VERIFY_ARE_EQUAL(1u, page->_tabs.Size());
+            // Split `1` to get `1` above the new bottom pane, 40/60.
+            page->_SplitPane(nullptr, SplitDirection::Down, 0.6f, page->_MakePane(nullptr, page->_GetFocusedTab(), nullptr));
+        });
+        Sleep(250);
+        TestOnUIThread([&]() {
+            // Split the bottom pane into `3` and `4`, 70/30.
+            page->_SplitPane(nullptr, SplitDirection::Right, 0.3f, page->_MakePane(nullptr, page->_GetFocusedTab(), nullptr));
+        });
+        Sleep(250);
+        TestOnUIThread([&]() {
+            // After this the `4` pane is focused, go up to `1`
+            page->_MoveFocus(FocusDirection::Up);
+        });
+        Sleep(250);
+        TestOnUIThread([&]() {
+            // Split `1` into `1` and `2`, 30/70.
+            page->_SplitPane(nullptr, SplitDirection::Right, 0.7f, page->_MakePane(nullptr, page->_GetFocusedTab(), nullptr));
+        });
+        Sleep(250);
+
+        TestOnUIThread([&]() {
+            auto tab = page->_GetTabImpl(page->_tabs.GetAt(0));
+            VERIFY_ARE_EQUAL(4, tab->GetLeafPaneCount());
+            VERIFY_IS_TRUE(SplitRatioIs(tab->_rootPane->_desiredSplitPosition, 0.4f), L"Check the horizontal split");
+            VERIFY_IS_TRUE(SplitRatioIs(tab->_rootPane->_firstChild->_desiredSplitPosition, 0.3f), L"Check the top vertical split");
+            VERIFY_IS_TRUE(SplitRatioIs(tab->_rootPane->_secondChild->_desiredSplitPosition, 0.7f), L"Check the bottom vertical split");
+        });
+    }
+
+    void TabTests::MovePaneSubtreeKeepsSplitRatios()
+    {
+        auto page = _commonSetup();
+        VERIFY_IS_NOT_NULL(page);
+
+        Log::Comment(L"Create nested splits with non-default ratios");
+        _createNestedSplitTree(page);
+
+        Log::Comment(L"Create a second tab to move panes to");
+        TestOnUIThread([&page]() {
+            NewTerminalArgs newTerminalArgs{ 1 };
+            page->_OpenNewTab(newTerminalArgs);
+        });
+        VERIFY_ARE_EQUAL(2u, page->_tabs.Size());
+
+        TestOnUIThread([&page]() {
+            page->_SelectTab(0);
+        });
+        Sleep(250);
+
+        Log::Comment(L"Focus the parent of the focused pane, so both panes of the top row are moved");
+        TestOnUIThread([&page]() {
+            VERIFY_IS_TRUE(page->_MoveFocus(FocusDirection::Parent));
+
+            auto tab = page->_GetTabImpl(page->_tabs.GetAt(0));
+            VERIFY_IS_TRUE(tab->_activePane == tab->_rootPane->_firstChild);
+        });
+        Sleep(250);
+
+        Log::Comment(L"Move the top row to the second tab");
+        TestOnUIThread([&page]() {
+            MovePaneArgs args{ 1u, L"" };
+            VERIFY_IS_TRUE(page->_MovePane(args));
+        });
+        Sleep(250);
+
+        TestOnUIThread([&page]() {
+            auto sourceTab = page->_GetTabImpl(page->_tabs.GetAt(0));
+            auto targetTab = page->_GetTabImpl(page->_tabs.GetAt(1));
+            VERIFY_ARE_EQUAL(2, sourceTab->GetLeafPaneCount());
+            VERIFY_ARE_EQUAL(3, targetTab->GetLeafPaneCount());
+
+            Log::Comment(L"The bottom row takes the place of the root, and keeps its ratio");
+            VERIFY_IS_TRUE(SplitRatioIs(sourceTab->_rootPane->_desiredSplitPosition, 0.7f));
+
+            Log::Comment(L"The split at the attach point is new, the moved row keeps its ratio");
+            VERIFY_IS_TRUE(SplitRatioIs(targetTab->_rootPane->_desiredSplitPosition, 0.5f));
+            VERIFY_IS_TRUE(SplitRatioIs(targetTab->_rootPane->_secondChild->_desiredSplitPosition, 0.3f));
+        });
+    }
+
+    void TabTests::MovePaneWholeTreeKeepsSplitRatios()
+    {
+        auto page = _commonSetup();
+        VERIFY_IS_NOT_NULL(page);
+
+        Log::Comment(L"Create nested splits with non-default ratios");
+        _createNestedSplitTree(page);
+
+        Log::Comment(L"Create a second tab to move panes to");
+        TestOnUIThread([&page]() {
+            NewTerminalArgs newTerminalArgs{ 1 };
+            page->_OpenNewTab(newTerminalArgs);
+        });
+        VERIFY_ARE_EQUAL(2u, page->_tabs.Size());
+
+        // Moving the root closes the first tab, so hold on to the second one.
+        winrt::com_ptr<winrt::TerminalApp::implementation::Tab> targetTab;
+        TestOnUIThread([&]() {
+            targetTab = page->_GetTabImpl(page->_tabs.GetAt(1));
+            page->_SelectTab(0);
+        });
+        Sleep(250);
+
+        Log::Comment(L"Focus the root pane of the first tab, so all of its panes are moved");
+        TestOnUIThread([&page]() {
+            VERIFY_IS_TRUE(page->_MoveFocus(FocusDirection::Parent));
+        });
+        Sleep(250);
+        TestOnUIThread([&page]() {
+            VERIFY_IS_TRUE(page->_MoveFocus(FocusDirection::Parent));
+
+            auto tab = page->_GetTabImpl(page->_tabs.GetAt(0));
+            VERIFY_IS_TRUE(tab->_activePane == tab->_rootPane);
+        });
+        Sleep(250);
+
+        Log::Comment(L"Move the whole tree to the second tab");
+        TestOnUIThread([&page]() {
+            MovePaneArgs args{ 1u, L"" };
+            VERIFY_IS_TRUE(page->_MovePane(args));
+        });
+        Sleep(250);
+
+        TestOnUIThread([&]() {
+            VERIFY_ARE_EQUAL(5, targetTab->GetLeafPaneCount());
+
+            Log::Comment(L"The split at the attach point is new, every split of the moved tree keeps its ratio");
+            const auto& root{ targetTab->_rootPane };
+            VERIFY_IS_TRUE(SplitRatioIs(root->_desiredSplitPosition, 0.5f));
+            VERIFY_IS_TRUE(SplitRatioIs(root->_secondChild->_desiredSplitPosition, 0.4f));
+            VERIFY_IS_TRUE(SplitRatioIs(root->_secondChild->_firstChild->_desiredSplitPosition, 0.3f));
+            VERIFY_IS_TRUE(SplitRatioIs(root->_secondChild->_secondChild->_desiredSplitPosition, 0.7f));
+        });
+    }
+
+    void TabTests::BuildStartupActionsKeepsSplitRatios()
+    {
+        auto page = _commonSetup();
+        VERIFY_IS_NOT_NULL(page);
+
+        Log::Comment(L"Create nested splits with non-default ratios");
+        _createNestedSplitTree(page);
+
+        TestOnUIThread([&page]() {
+            auto tab = page->_GetTabImpl(page->_tabs.GetAt(0));
+
+            // splitPane actions in the order that they are replayed. Each
+            // splits the focused pane, which is the pane that holds the space
+            // of the subtree that the action belongs to, and its size is the
+            // size of the new pane.
+            const auto collectSplits = [](const std::vector<ActionAndArgs>& actions) {
+                std::vector<SplitPaneArgs> splits;
+                for (const auto& action : actions)
+                {
+                    if (const auto splitArgs{ action.Args().try_as<SplitPaneArgs>() })
+                    {
+                        splits.push_back(splitArgs);
+                    }
+                }
+                return splits;
+            };
+
+            Log::Comment(L"Serialize the tab the way moving it to another window does");
+            const auto tabSplits = collectSplits(tab->_rootPane->BuildStartupActions(0, 1, BuildStartupKind::Content).args);
+            VERIFY_IS_TRUE(tabSplits.size() == 3, L"One split for each split of the tree");
+
+            // The root split creates `3`. Then `2` is split off of `1` inside
+            // of `1`'s space, and `4` off of `3` inside of `3`'s space.
+            VERIFY_IS_TRUE(tabSplits[0].SplitDirection() == SplitDirection::Down);
+            VERIFY_IS_TRUE(SplitRatioIs(tabSplits[0].SplitSize(), 0.6f));
+            VERIFY_IS_TRUE(tabSplits[1].SplitDirection() == SplitDirection::Right);
+            VERIFY_IS_TRUE(SplitRatioIs(tabSplits[1].SplitSize(), 0.7f));
+            VERIFY_IS_TRUE(tabSplits[2].SplitDirection() == SplitDirection::Right);
+            VERIFY_IS_TRUE(SplitRatioIs(tabSplits[2].SplitSize(), 0.3f));
+
+            Log::Comment(L"Serialize the whole tree the way moving a pane to another window does");
+            const auto paneSplits = collectSplits(tab->_rootPane->BuildStartupActions(0, 1, BuildStartupKind::MovePane).args);
+            VERIFY_IS_TRUE(paneSplits.size() == 4, L"The first pane is split off of the pane that receives the tree");
+
+            VERIFY_IS_TRUE(SplitRatioIs(paneSplits[0].SplitSize(), 0.5f));
+            VERIFY_IS_TRUE(SplitRatioIs(paneSplits[1].SplitSize(), 0.6f));
+            VERIFY_IS_TRUE(SplitRatioIs(paneSplits[2].SplitSize(), 0.7f));
+            VERIFY_IS_TRUE(SplitRatioIs(paneSplits[3].SplitSize(), 0.3f));
         });
     }
 
