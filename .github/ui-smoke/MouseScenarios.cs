@@ -83,7 +83,23 @@ namespace UiSmoke
             Input.MoveTo(p.Offset(1, 0));
             Input.MoveTo(p);
             H.Sleep(350);
-            return Cur.Name();
+            var name = Cur.Name();
+            // For a few seconds after a process starts (Terminal, a probe),
+            // Windows shows the arrow with a busy circle in place of the
+            // arrow. Terminal never asks for that cursor itself, so wait it out.
+            if (name == "APPSTARTING")
+            {
+                H.WaitUntil(() =>
+                {
+                    Input.MoveTo(p.Offset(1, 0));
+                    Input.MoveTo(p);
+                    H.Sleep(100);
+                    name = Cur.Name();
+                    return name != "APPSTARTING";
+                }, 7000, 250);
+                Log.W("cursor at " + p + ": APPSTARTING (the feedback of a process start), then " + name);
+            }
+            return name;
         }
 
         static string Rects(Snap s, params string[] ids)
