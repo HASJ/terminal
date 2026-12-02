@@ -744,39 +744,50 @@ namespace UiSmoke
             var s = Session.Start(c, cfg, cmd, Ids("A", "B", "C"), 1, Ids("A", "B", "C"));
             var s0 = s.Snap();
             var pids = Pids(s, "A", "B", "C");
-            var b0 = Need(s0, "B").Rect;
-            var c0 = Need(s0, "C").Rect;
-            Focus(s, "C");
+            // `split-pane -H` splits whichever pane has the focus then, which
+            // was B in one launch and A in another, so find the pane that
+            // stayed whole and the two stacked ones.
+            var lone = Ids("A", "B", "C").OrderByDescending(x => Need(s0, x).Rect.H).First();
+            var pair = Ids("A", "B", "C").Where(x => x != lone).OrderBy(x => Need(s0, x).Rect.Y).ToArray();
+            string top = pair[0], bottom = pair[1];
+            var top0 = Need(s0, top).Rect;
+            var bottom0 = Need(s0, bottom).Rect;
+            c.Note("stacked: " + top + " above " + bottom + ", whole: " + lone);
+            Focus(s, bottom);
             Input.Combo("ctrl+alt+p");
             H.Sleep(400);
             c.Shot("parent-focused");
             Input.Combo("ctrl+alt+m");
             H.WaitUntil(() => s.Snap().Tabs.Count == 2, 3000);
             var s1 = s.Snap();
-            if (c.Expect("the parent of B and C moved to a new tab", s1.Tabs.Count == 2, "2 tabs", s1.Describe()))
+            if (c.Expect("the parent of " + top + " and " + bottom + " moved to a new tab", s1.Tabs.Count == 2, "2 tabs", s1.Describe()))
             {
-                c.Eq("tab 1 keeps A, tab 2 has B and C", "A | B,C", Layout(s));
+                c.Eq("tab 1 keeps " + lone + ", tab 2 has " + top + " and " + bottom, lone + " | " + string.Join(",", pair.OrderBy(x => x, StringComparer.Ordinal)), Layout(s));
                 var t2 = ShowTab(s, 1);
-                var b1 = t2.T("B");
-                var c1 = t2.T("C");
-                var shape = b1 != null && c1 != null && b1.Rect.Bottom <= c1.Rect.Y + 2 && Near(b1.Rect.X, c1.Rect.X, 3) && Near(b1.Rect.W, c1.Rect.W, 3);
-                c.Expect("B is still above C", shape, "B above C, with the same left edge and width", Rects(t2, "B", "C"));
-                double before = (double)b0.H / (b0.H + c0.H);
-                double after = b1 != null && c1 != null ? (double)b1.Rect.H / (b1.Rect.H + c1.Rect.H) : double.NaN;
-                c.Expect("the split between B and C keeps its ratio", !double.IsNaN(after) && Math.Abs(after - before) <= 0.05,
-                         "B / (B + C) = " + before.ToString("F3") + " (+-0.05)", after.ToString("F3") + ": " + Rects(t2, "B", "C"));
+                var top1 = t2.T(top);
+                var bottom1 = t2.T(bottom);
+                var shape = top1 != null && bottom1 != null && top1.Rect.Bottom <= bottom1.Rect.Y + 2 && Near(top1.Rect.X, bottom1.Rect.X, 3) && Near(top1.Rect.W, bottom1.Rect.W, 3);
+                c.Expect(top + " is still above " + bottom, shape, top + " above " + bottom + ", with the same left edge and width", Rects(t2, top, bottom));
+                double before = (double)top0.H / (top0.H + bottom0.H);
+                double after = top1 != null && bottom1 != null ? (double)top1.Rect.H / (top1.Rect.H + bottom1.Rect.H) : double.NaN;
+                c.Expect("the split between " + top + " and " + bottom + " keeps its ratio", !double.IsNaN(after) && Math.Abs(after - before) <= 0.05,
+                         top + " / (" + top + " + " + bottom + ") = " + before.ToString("F3") + " (+-0.05)", after.ToString("F3") + ": " + Rects(t2, top, bottom));
                 c.Note("after the move, typed keys (no click) reach " + WhoGets(s, s.Hwnd, "p21", "A", "B", "C"));
             }
             ExpectAlive(c, s, pids);
 
             // With the root focused there is nothing to move.
+            // The baseline is taken with the root focused: its focus border
+            // insets the panes by a few pixels and the tab is then titled
+            // "Multiple panes".
             s = Session.Start(c, cfg, cmd, Ids("A", "B", "C"), 1, Ids("A", "B", "C"));
-            s0 = s.Snap();
             Focus(s, "C");
             Input.Combo("ctrl+alt+p");
             H.Sleep(300);
             Input.Combo("ctrl+alt+p");
             H.Sleep(400);
+            s0 = s.Snap();
+            c.Shot("root-focused");
             Input.Combo("ctrl+alt+m");
             H.Sleep(1000);
             s1 = s.Snap();
