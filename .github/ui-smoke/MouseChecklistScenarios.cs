@@ -795,7 +795,7 @@ namespace UiSmoke
         static void M21(Ctx c)
         {
             var cfg = MouseCfg().Bind("ctrl+alt+p", "Terminal.MoveFocusParent").Bind("ctrl+alt+m", "Terminal.MovePaneToNewTab");
-            const string cmd = "new-tab -p A ; split-pane -V -p B ; split-pane -H -p C";
+            const string cmd = ThreeSplits;
             var s = Session.Start(c, cfg, cmd, Ids("A", "B", "C"), 1, Ids("A", "B", "C"));
             var s0 = s.Snap();
             var pids = Pids(s, "A", "B", "C");
@@ -956,7 +956,7 @@ namespace UiSmoke
         static void M23Command(Ctx c)
         {
             var cfg = MouseCfg().Bind("ctrl+alt+m", "Terminal.MovePaneToNewTab");
-            var s = Session.Start(c, cfg, "new-tab -p A ; split-pane -V -p B ; split-pane -H -p C", Ids("A", "B", "C"), 1, Ids("A", "B", "C"));
+            var s = Session.Start(c, cfg, ThreeSplits, Ids("A", "B", "C"), 1, Ids("A", "B", "C"));
             var pids = Pids(s, "A", "B", "C");
             Focus(s, "C");
             if (!Zoom(c, s, "command")) return;
@@ -1175,7 +1175,7 @@ namespace UiSmoke
 
         static void M26EdgeAndCommand(Ctx c)
         {
-            var s = Session.Start(c, AnnounceCfg(), "new-tab -p A ; split-pane -V -p B ; split-pane -H -p C", Ids("A", "B", "C"), 1, Ids("A", "B", "C"));
+            var s = Session.Start(c, AnnounceCfg(), ThreeSplits, Ids("A", "B", "C"), 1, Ids("A", "B", "C"));
             using (var n = UiaNotify.Start(s.Hwnd))
             {
                 var s0 = s.Snap();

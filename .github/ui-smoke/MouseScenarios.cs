@@ -50,6 +50,31 @@ namespace UiSmoke
 
         const string TwoPanes = "new-tab -p A ; split-pane -V -p B";
         const string TwoTabs = "new-tab -p A ; split-pane -V -p B ; new-tab -p C ; focus-tab -t 0";
+        // The third action splits whichever pane is active by then. That is B,
+        // but now and then a startup race has made A active again (see M28),
+        // so read which panes are stacked from the layout (StackOf).
+        const string ThreeSplits = "new-tab -p A ; split-pane -V -p B ; split-pane -H -p C";
+
+        // The panes of ThreeSplits: the one with the whole height, and the two
+        // stacked beside it, the upper one first.
+        sealed class StackedPair
+        {
+            public string Whole, Top, Bottom;
+            public override string ToString() { return Top + " above " + Bottom + ", whole: " + Whole; }
+        }
+
+        // Null when A, B and C aren't two stacked panes beside a third.
+        static StackedPair StackOf(Snap s)
+        {
+            var t = Ids("A", "B", "C").Select(s.T).ToArray();
+            if (t.Any(x => x == null)) return null;
+            var whole = t.OrderByDescending(x => x.Rect.H).First();
+            var pair = t.Where(x => x != whole).OrderBy(x => x.Rect.Y).ToArray();
+            var stacked = Math.Abs(pair[0].Rect.X - pair[1].Rect.X) <= 6 && pair[0].Rect.Bottom <= pair[1].Rect.Y + 6;
+            var beside = pair.All(x => x.Rect.Right <= whole.Rect.X + 6 || x.Rect.X >= whole.Rect.Right - 6);
+            var taller = pair.All(x => whole.Rect.H > x.Rect.H * 3 / 2);
+            return stacked && beside && taller ? new StackedPair { Whole = whole.Id, Top = pair[0].Id, Bottom = pair[1].Id } : null;
+        }
 
         static TabInfo TabAt(Snap s, int i)
         {
@@ -267,16 +292,23 @@ namespace UiSmoke
                 c.Blocked("past the right edge, B shrinks but stays", "a splitter to drag", "the previous step lost a pane");
             }
 
-            s = Session.Start(c, MouseCfg(), "new-tab -p A ; split-pane -V -p B ; split-pane -H -p C", Ids("A", "B", "C"), 1, Ids("A", "B", "C"));
+            s = Session.Start(c, MouseCfg(), ThreeSplits, Ids("A", "B", "C"), 1, Ids("A", "B", "C"));
             var n0 = s.Snap();
-            var hb = HSplit(Need(n0, "B"), Need(n0, "C"));
+            var p = StackOf(n0);
+            if (p == null)
+            {
+                c.Blocked("the nested splitter", "two panes stacked beside a third", n0.Describe());
+                return;
+            }
+            c.Note("stacked: " + p);
+            var hb = HSplit(Need(n0, p.Top), Need(n0, p.Bottom));
             Input.Drag(hb, hb.Offset(0, -60), new DragPlan { HoverMs = 300, AtTarget = () => c.Shot("nested-splitter") });
             var n1 = s.Snap();
-            var dB = Need(n1, "B").Rect.H - Need(n0, "B").Rect.H;
-            var dC = Need(n1, "C").Rect.H - Need(n0, "C").Rect.H;
-            c.Expect("the nested splitter shrinks B", Near(dB, -60, 24), "B 60 px shorter (+-24)", "B " + dB + " px: " + Rects(n0, "B") + " -> " + Rects(n1, "B"));
-            c.Expect("the nested splitter grows C", Near(dC, 60, 24), "C 60 px taller (+-24)", "C " + dC + " px: " + Rects(n0, "C") + " -> " + Rects(n1, "C"));
-            c.Expect("A is unchanged", Need(n1, "A").Rect.Same(Need(n0, "A").Rect, 3), Rects(n0, "A"), Rects(n1, "A"));
+            var dTop = Need(n1, p.Top).Rect.H - Need(n0, p.Top).Rect.H;
+            var dBottom = Need(n1, p.Bottom).Rect.H - Need(n0, p.Bottom).Rect.H;
+            c.Expect("the nested splitter shrinks the upper pane", Near(dTop, -60, 24), p.Top + " 60 px shorter (+-24)", p.Top + " " + dTop + " px: " + Rects(n0, p.Top) + " -> " + Rects(n1, p.Top));
+            c.Expect("the nested splitter grows the lower pane", Near(dBottom, 60, 24), p.Bottom + " 60 px taller (+-24)", p.Bottom + " " + dBottom + " px: " + Rects(n0, p.Bottom) + " -> " + Rects(n1, p.Bottom));
+            c.Expect("the pane beside them is unchanged", Need(n1, p.Whole).Rect.Same(Need(n0, p.Whole).Rect, 3), Rects(n0, p.Whole), Rects(n1, p.Whole));
         }
 
         static void M3(Ctx c)
@@ -609,7 +641,11 @@ namespace UiSmoke
 
         static void M8(Ctx c)
         {
-            const string cmd = "new-tab -p A ; split-pane -V -p B ; split-pane -H -p C";
+            // C is the lower pane of the stacked pair whichever pane the third
+            // action split (see ThreeSplits), and moving it to the left edge
+            // leaves A and B side by side either way, so every check holds for
+            // both layouts.
+            const string cmd = ThreeSplits;
             Func<Session> start = () => Session.Start(c, MouseCfg(), cmd, Ids("A", "B", "C"), 1, Ids("A", "B", "C"));
             var s = start();
             var s0 = s.Snap();
