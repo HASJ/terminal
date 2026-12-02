@@ -42,7 +42,7 @@ namespace UiSmoke
                 new Scenario("M22", "enableTabDragDrop toggled while Terminal runs", M22) { NeedsDragDrop = true, TimeoutSec = 300 },
                 new Scenario("M23", "Zoomed source: a tab dragged away, a pane moved out by the command", M23) { NeedsDragDrop = true, TimeoutSec = 240 },
                 new Scenario("M24", "Scratchpad, snippets and markdown panes: resize, move, merge", M24) { NeedsDragDrop = true, TimeoutSec = 420 },
-                new Scenario("M25", "Not elevated: M3, M4 and M7 with Terminal started as a basic user", M25) { NeedsDragDrop = true, TimeoutSec = 360 },
+                new Scenario("M25", "Not elevated: M3, M4, M7 and M18 with Terminal started as a basic user", M25) { NeedsDragDrop = true, TimeoutSec = 360 },
                 new Scenario("M26", "What Narrator is told after a merge or a pane move", M26) { NeedsDragDrop = true, TimeoutSec = 480 },
                 new Scenario("M27", "The splitter and the grab handle are no tab stops", M27) { TimeoutSec = 240 },
             };
