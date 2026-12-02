@@ -139,6 +139,8 @@ namespace UiSmoke
         [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
         [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
         [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll", SetLastError = true)] public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, StringBuilder name, ref int size);
         [DllImport("advapi32.dll", SetLastError = true)] public static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
         [DllImport("advapi32.dll", SetLastError = true)] public static extern bool GetTokenInformation(IntPtr token, int cls, out int value, int length, out int returned);
         [DllImport("advapi32.dll", SetLastError = true)] public static extern bool CreateWellKnownSid(int type, IntPtr domain, byte[] sid, ref uint size);
@@ -170,6 +172,24 @@ namespace UiSmoke
             uint pid;
             GetWindowThreadProcessId(hwnd, out pid);
             return (int)pid;
+        }
+
+        // The full path of the process's executable, or null.
+        public static string ImageOf(int pid)
+        {
+            // PROCESS_QUERY_LIMITED_INFORMATION
+            var h = OpenProcess(0x1000, false, pid);
+            if (h == IntPtr.Zero) return null;
+            try
+            {
+                var sb = new StringBuilder(1024);
+                var size = sb.Capacity;
+                return QueryFullProcessImageNameW(h, 0, sb, ref size) ? sb.ToString(0, size) : null;
+            }
+            finally
+            {
+                CloseHandle(h);
+            }
         }
 
         public static void PerMonitorAware()
@@ -290,19 +310,50 @@ namespace UiSmoke
 
         public static int Dip(double v) { return (int)Math.Round(v * Scale); }
 
+        // The visible windows of the build under test. The runner's own console
+        // is hosted by the Windows Terminal of the OS, whose windows have the
+        // same class, so the windows are told apart by their executable.
         public static List<IntPtr> TermWindows()
         {
             var list = new List<IntPtr>();
+            var dir = Path.GetDirectoryName(Exe) + Path.DirectorySeparatorChar;
+            var ours = new Dictionary<int, bool>();
             Native.EnumWindows((hwnd, l) =>
             {
                 if (Native.IsWindowVisible(hwnd) && Native.ClassOf(hwnd) == "CASCADIA_HOSTING_WINDOW_CLASS")
                 {
+                    var pid = Native.PidOf(hwnd);
+                    bool mine;
+                    if (!ours.TryGetValue(pid, out mine))
+                    {
+                        var image = Native.ImageOf(pid);
+                        mine = image != null && image.StartsWith(dir, StringComparison.OrdinalIgnoreCase);
+                        ours[pid] = mine;
+                    }
                     var r = Native.WindowRect(hwnd);
-                    if (r.W > 100 && r.H > 100) list.Add(hwnd);
+                    if (mine && r.W > 100 && r.H > 100) list.Add(hwnd);
                 }
                 return true;
             }, IntPtr.Zero);
             return list;
+        }
+
+        // The visible Terminal windows of other executables, like the one
+        // that hosts the runner's console.
+        public static int ForeignTermWindows()
+        {
+            var n = 0;
+            var dir = Path.GetDirectoryName(Exe) + Path.DirectorySeparatorChar;
+            Native.EnumWindows((hwnd, l) =>
+            {
+                if (Native.IsWindowVisible(hwnd) && Native.ClassOf(hwnd) == "CASCADIA_HOSTING_WINDOW_CLASS")
+                {
+                    var image = Native.ImageOf(Native.PidOf(hwnd));
+                    if (image == null || !image.StartsWith(dir, StringComparison.OrdinalIgnoreCase)) n++;
+                }
+                return true;
+            }, IntPtr.Zero);
+            return n;
         }
 
         public static void KillAll()
@@ -1414,7 +1465,8 @@ namespace UiSmoke
             // is off altogether (an elevated token of the default type).
             H.CanDragDrop = (type == 1 && elevated != 0) || !admin;
             parts.Add("token elevation type " + type + ", elevated " + (elevated != 0) + ", admin " + admin + ", Terminal drag and drop possible " + H.CanDragDrop);
-            parts.Add("cursor " + Cur.Name());
+            parts.Add("cursor " + Cur.Name() + ", mouse present " + (Native.GetSystemMetrics(19) != 0));
+            parts.Add("Terminal windows of other executables (not counted) " + H.ForeignTermWindows());
             parts.Add("OS " + Environment.OSVersion.VersionString);
             H.EnvText = string.Join("; ", parts);
         }
