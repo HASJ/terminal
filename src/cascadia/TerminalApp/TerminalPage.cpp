@@ -6201,17 +6201,26 @@ namespace winrt::TerminalApp::implementation
     void TerminalPage::_onTabStripDragOver(const winrt::Windows::Foundation::IInspectable& /*sender*/,
                                            const winrt::Windows::UI::Xaml::DragEventArgs& e)
     {
-        // A pane that's dragged by its grab handle onto the tab row is moved
-        // into a new tab there, unless it's the only pane of its tab. Over the
-        // middle of the header of a tab, _onTabItemDragOver had its say first.
+        _AcceptTabStripDrag(e);
+    }
+
+    // Method Description:
+    // - Accepts what's dragged over the tab row, if it's ours: a tab, or a pane
+    //   that's dragged by its grab handle. A pane is moved into a new tab there,
+    //   unless it's the only pane of its tab.
+    // - This is what the TabView raises TabStripDragOver for, but it doesn't
+    //   when the drag over the header of a tab was already handled, as
+    //   _onTabItemDragOver (which sees handled events too) has to do for the
+    //   parts of the header that it leaves to the tab row. Over the middle of
+    //   the header of a tab, _onTabItemDragOver handles the drag itself and
+    //   doesn't get here.
+    void TerminalPage::_AcceptTabStripDrag(const WUX::DragEventArgs& e)
+    {
         if (const auto [source, pane] = _DraggedPane(e.DataView()); pane)
         {
-            if (!e.Handled())
-            {
-                const auto movable{ pane != source->GetRootPane() };
-                e.AcceptedOperation(movable ? DataPackageOperation::Move : DataPackageOperation::None);
-                e.DragUIOverride().Caption(movable ? RS_(L"MovePaneToNewTabText") : winrt::hstring{});
-            }
+            const auto movable{ pane != source->GetRootPane() };
+            e.AcceptedOperation(movable ? DataPackageOperation::Move : DataPackageOperation::None);
+            e.DragUIOverride().Caption(movable ? RS_(L"MovePaneToNewTabText") : winrt::hstring{});
             return;
         }
 
@@ -6555,6 +6564,10 @@ namespace winrt::TerminalApp::implementation
     //   into that tab when it's dropped there, and hovering there for a moment
     //   selects that tab. The rest of the header is left to the TabView, which
     //   reorders the tabs.
+    // - This also gets the drags that the tab item (a ListViewItem) has already
+    //   handled, which it does over the middle of its header. The TabView
+    //   doesn't raise TabStripDragOver for those, so the drags that are left to
+    //   the tab row are accepted here in that case (see _AcceptTabStripDrag).
     void TerminalPage::_onTabItemDragOver(const IInspectable& sender, const WUX::DragEventArgs& e)
     {
         // The same goes for our own pane that's dragged by its grab handle,
@@ -6566,9 +6579,13 @@ namespace winrt::TerminalApp::implementation
             const auto target{ tab && tab != _settingsTab ? _GetTabImpl(tab) : nullptr };
             if (!paneItem || !target || !_IsInHeaderMergeZone(e.GetPosition(paneItem).X, paneItem.ActualWidth()))
             {
-                // Left to _onTabStripDragOver.
+                // Left to the tab row.
                 _StopSpringLoad();
                 e.DragUIOverride().Caption(L"");
+                if (e.Handled())
+                {
+                    _AcceptTabStripDrag(e);
+                }
                 return;
             }
 
@@ -6591,8 +6608,13 @@ namespace winrt::TerminalApp::implementation
         const auto target{ _PaneDropTarget(*src, _GetTabByTabViewItem(sender)) };
         if (!target || !_IsInHeaderMergeZone(e.GetPosition(item).X, item.ActualWidth()))
         {
+            // Left to the tab row.
             _StopSpringLoad();
             e.DragUIOverride().Caption(L"");
+            if (e.Handled())
+            {
+                _AcceptTabStripDrag(e);
+            }
             return;
         }
 

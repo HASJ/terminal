@@ -183,10 +183,14 @@ namespace winrt::TerminalApp::implementation
 
         tabViewItem.PointerPressed({ this, &TerminalPage::_OnTabPointerPressed });
 
-        // Another tab can be dropped onto this one, to merge them.
+        // Another tab can be dropped onto this one, to merge them. The tab item
+        // is a ListViewItem, which handles the drag events over the middle of
+        // its header before our handlers get them, and the TabView doesn't
+        // raise TabStripDragOver for handled events either. So listen to
+        // handled drag events too. A drop that was already handled is left alone.
         tabViewItem.AllowDrop(_tabDragDropEnabled());
-        tabViewItem.DragOver({ get_weak(), &TerminalPage::_onTabItemDragOver });
-        tabViewItem.DragLeave({ get_weak(), &TerminalPage::_onTabItemDragLeave });
+        tabViewItem.AddHandler(WUX::UIElement::DragOverEvent(), winrt::box_value(WUX::DragEventHandler{ get_weak(), &TerminalPage::_onTabItemDragOver }), true);
+        tabViewItem.AddHandler(WUX::UIElement::DragLeaveEvent(), winrt::box_value(WUX::DragEventHandler{ get_weak(), &TerminalPage::_onTabItemDragLeave }), true);
         tabViewItem.Drop({ get_weak(), &TerminalPage::_onTabItemDrop });
 
         // When the tab requests close, try to close it (prompt for approval, if required)
