@@ -487,10 +487,13 @@ namespace UiSmoke
 
         // Drags from `from` onto pane A and checks that A gets `expectIn`, that
         // no drop preview shows over the content, and that no pane moves.
-        static void DropOnPane(Ctx c, Session s, Snap s0, Pt from, string label, string expectIn, Func<string> sourceSays)
+        // `dragging`, when given, says whether the source's drag is under way
+        // while over A; when it is not, A getting nothing proves nothing.
+        static void DropOnPane(Ctx c, Session s, Snap s0, Pt from, string label, string expectIn, Func<string> sourceSays, Func<bool> dragging = null)
         {
             var pids = Pids(s, "A");
             var fromA = s.P.Len("A");
+            bool? live = null;
             Bitmap baseline = Shots.Grab(), over = null;
             try
             {
@@ -503,11 +506,23 @@ namespace UiSmoke
                         over = Shots.Grab();
                         c.Save(over, label + "-over-A");
                         c.Note(label + ": cursor over A " + Cur.Name());
+                        if (dragging != null)
+                        {
+                            live = dragging();
+                            c.Note(label + ": the drag is under way while over A: " + live);
+                        }
                     },
                 });
                 var got = s.P.WaitDelta("A", fromA, expectIn, 4000);
                 c.Note(label + ": the drag source says " + sourceSays());
-                c.Expect(label + ": the drop pastes into A", got.Contains(expectIn), "A receives " + Text.Vis(expectIn), Text.Vis(got));
+                if (live == false && !got.Contains(expectIn))
+                {
+                    c.Blocked(label + ": the drop pastes into A", "A receives " + Text.Vis(expectIn), "the drag did not start, so nothing was dropped; A received " + Text.Vis(got));
+                }
+                else
+                {
+                    c.Expect(label + ": the drop pastes into A", got.Contains(expectIn), "A receives " + Text.Vis(expectIn), Text.Vis(got));
+                }
                 // The drag image and its caption next to the pointer are small.
                 var area = s0.Content.Inset(0.12);
                 var changed = over == null ? double.NaN : Shots.ChangedFraction(baseline, over, area);
@@ -570,7 +585,9 @@ namespace UiSmoke
                     if (from.HasValue)
                     {
                         c.Shot("file-explorer");
-                        DropOnPane(c, s, s0, from.Value, "file from Explorer", "drop-me.txt", () => "Explorer");
+                        // A drag from the shell shows its image in a window of
+                        // its own, of class SysDragImage.
+                        DropOnPane(c, s, s0, from.Value, "file from Explorer", "drop-me.txt", () => "Explorer", () => Native.TopWindows("SysDragImage").Count > 0);
                         return;
                     }
                     c.Note("file: Explorer shows no drop-me item in its UIA tree: " + string.Join(" | ", ExplorerNames(explorer).Take(20)));
@@ -638,7 +655,10 @@ namespace UiSmoke
             return names;
         }
 
-        // Where to press to drag the item: its name.
+        // Where to press to drag the item: the start of its name. The name's
+        // element spans the whole Name column, and a press on the empty part
+        // of it starts a rubber-band selection instead of a drag, which is
+        // what M18 did in run 46917151885.
         static Pt? ExplorerItem(IntPtr w, string prefix)
         {
             Pt? at = null;
@@ -650,7 +670,8 @@ namespace UiSmoke
                     var name = e.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "System.ItemNameDisplay"));
                     var r = Rc.From((name ?? e).Current.BoundingRectangle);
                     if (r.IsEmpty) continue;
-                    at = name != null || r.W < 3 * r.H ? r.Center : new Pt(r.X + Math.Min(r.W / 4, H.Dip(80)), r.CY);
+                    at = new Pt(r.X + Math.Min(H.Dip(28), r.W / 2), r.CY);
+                    Log.W("Explorer item " + e.Current.Name + ": " + (name != null ? "name " : "item ") + r + ", pressed at " + at);
                     return true;
                 }
                 return false;
